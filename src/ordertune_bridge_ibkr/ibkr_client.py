@@ -158,6 +158,7 @@ POSITIONS_TIMEOUT_S = 20.0
 
 # Das Konto-Abo bekommt dieselbe Frist wie die Positionen: dieselbe Lage beim
 # Start, dieselbe Abwaegung zwischen Last und Haengen.
+REFERENCE_PRICE_TIMEOUT_S = 4.0
 ACCOUNT_VALUES_TIMEOUT_S = 20.0
 
 # Wie oft ein leeres Konto-Abo hoechstens neu angefragt wird. Jeder Versuch
@@ -886,6 +887,50 @@ class IbkrClient:
                 exc,
             )
         return list(self._ib.portfolio(account))
+
+    def held_quantity(self, symbol: str) -> float | None:
+        """T1-471 — gehaltene Menge eines Symbols im Handelskonto, aus TWS.
+
+        None heisst: unbekannt (Positionen noch nicht geladen). Dann gilt eine
+        Order nicht als verkleinernd und wird gegen die Notbremse geprueft.
+        """
+        zeilen = self._positions()
+        if zeilen is None:
+            return None
+        return sum(
+            float(z["qty"]) for z in zeilen if str(z.get("symbol")) == symbol
+        )
+
+    def reference_price(self, symbol: str) -> float | None:
+        """T1-471 — ein Kurs aus TWS, unabhaengig vom Server.
+
+        Zuerst der Kurs aus dem Konto-Abo (gehaltene Papiere), sonst ein
+        Schnappschuss. Ohne Marktdaten bleibt es bei None; der Aufrufer nimmt
+        dann den hoechsten Preis aus der Order selbst.
+        """
+        try:
+            for item in self._portfolio_items(self._trading_account()):
+                if getattr(item.contract, "symbol", None) == symbol:
+                    preis = _opt(item.marketPrice)
+                    if preis and preis > 0:
+                        return preis
+        except Exception as exc:  # noqa: BLE001 - nur eine Preisquelle von mehreren
+            log.debug("portfolio price for %s unavailable: %s", symbol, exc)
+        try:
+            from .order_translator import make_contract
+
+            tickers = self._ib.run(
+                self._ib.reqTickersAsync(make_contract(symbol)),
+                timeout=REFERENCE_PRICE_TIMEOUT_S,
+            )
+            for t in tickers or []:
+                for roh in (t.marketPrice(), t.last, t.close):
+                    preis = _opt(roh)
+                    if preis and preis > 0:
+                        return preis
+        except Exception as exc:  # noqa: BLE001 - ohne Kurs entscheidet der Aufrufer
+            log.info("No TWS price for %s (%s: %s).", symbol, type(exc).__name__, exc)
+        return None
 
     def trading_account(self) -> str | None:
         """T1-119 — die Kennung des Depots, mit dem diese Sitzung verbunden ist.

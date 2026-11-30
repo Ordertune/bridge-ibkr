@@ -83,6 +83,15 @@ class SubmittedStore:
         with self._lock:
             return dispatch_id in self._eintraege
 
+    def anzahl_seit(self, zeitpunkt: float) -> int:
+        """T1-471 — wie viele Auftraege seit `zeitpunkt` abgeschickt wurden.
+
+        Grundlage der Tagesgrenze. Aus dieser Datei und nicht aus dem
+        Arbeitsspeicher, damit ein Neustart den Zaehler nicht zuruecksetzt.
+        """
+        with self._lock:
+            return sum(1 for wann in self._eintraege.values() if wann >= zeitpunkt)
+
     @property
     def schreibbar(self) -> bool:
         """False heisst: der Riegel ueberlebt keinen Neustart. Laut sagen."""

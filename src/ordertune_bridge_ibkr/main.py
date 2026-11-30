@@ -53,6 +53,14 @@ from .api_client import OrdertuneApiClient
 from . import order_details, paths, trade_reports
 from .capabilities import IBKR_CAPABILITIES
 from .config import load_config
+from .local_limits import (
+    GRUND_PRAEFIX as LOCAL_LIMIT_PRAEFIX,
+    LocalLimits,
+    Urteil,
+    pruefe_orderwert,
+    pruefe_tagesgrenze,
+    tagesbeginn_utc,
+)
 from .fingerprint import compute_fingerprint
 from .ibkr_client import IbkrClient
 from .external_executions import (
@@ -359,8 +367,10 @@ def _handle_pending(
     ibkr: IbkrClient,
     dispatch_id_map: dict[int, str],
     submitted: SubmittedStore,
+    limits: LocalLimits | None = None,
 ) -> None:
     """Poll pending dispatches und submit die konformen an IBKR."""
+    limits = limits or STANDARD_GRENZEN
     try:
         resp = api.get_pending()
     except Exception as exc:
@@ -477,6 +487,17 @@ def _handle_pending(
                 except Exception as exc:
                     log.error("result_order failed for %s: %s", order.dispatch_id, exc)
                 continue
+
+        # ── T1-471: Notbremse mit Grenzen nur dieser Maschine ─────────
+        #
+        # Nach allen fachlichen Riegeln und unmittelbar vor dem Absenden. Die
+        # Werte kommen nur aus bridge.env; siehe local_limits.py.
+        notbremse = _pruefe_notbremse(ibkr, submitted, limits, intent, live_equity)
+        if not notbremse.erlaubt:
+            log.error("Dispatch %s stopped by the emergency brake: %s", order.dispatch_id, notbremse.grund)
+            for dispatch_id in [order.dispatch_id, *(k["dispatchId"] for k in _attached_exits(intent))]:
+                _report_rejected(api, dispatch_id, notbremse.grund or LOCAL_LIMIT_PRAEFIX)
+            continue
 
         # ── Submit via IBKR ───────────────────────────────────────────
         #
@@ -682,6 +703,70 @@ _CANCEL_SENT: set[str] = set()
 # Dispatches, zu denen kein Auftrag auffindbar war. Nur damit die Warnung
 # einmal erscheint statt im Fuenf-Sekunden-Takt.
 _CANCEL_UNRESOLVED: set[str] = set()
+
+
+# T1-471 — ohne Angabe aus bridge.env gelten die Vorgaben aus BridgeConfig.
+STANDARD_GRENZEN = LocalLimits(
+    max_order_value_pct=30.0,
+    max_order_value_usd=None,
+    max_orders_per_day=100,
+)
+
+
+def limits_aus_config(config: Any) -> LocalLimits:
+    return LocalLimits(
+        max_order_value_pct=float(config.max_order_value_pct),
+        max_order_value_usd=(
+            float(config.max_order_value_usd)
+            if config.max_order_value_usd is not None
+            else None
+        ),
+        max_orders_per_day=int(config.max_orders_per_day),
+    )
+
+
+def _pruefe_notbremse(
+    ibkr: Any,
+    submitted: SubmittedStore,
+    limits: LocalLimits,
+    intent: dict[str, Any],
+    live_equity: float,
+) -> Urteil:
+    """T1-471 — Tagesgrenze, dann Wert je Bein (Elternteil und Kinder)."""
+    kinder = _attached_exits(intent)
+    heute = submitted.anzahl_seit(tagesbeginn_utc())
+    urteil = pruefe_tagesgrenze(limits, heute, 1 + len(kinder))
+    if not urteil.erlaubt:
+        return urteil
+
+    symbol = str(intent.get("symbol") or "")
+    preis_von = getattr(ibkr, "reference_price", None)
+    menge_von = getattr(ibkr, "held_quantity", None)
+    tws_preis = preis_von(symbol) if callable(preis_von) else None
+    gehalten = menge_von(symbol) if callable(menge_von) else None
+
+    if live_equity <= 0:
+        log.warning(
+            "Emergency brake: no account value from TWS, so the percentage "
+            "limit cannot be checked for %s. The daily limit and "
+            "MAX_ORDER_VALUE_USD still apply.",
+            symbol or "?",
+        )
+
+    for bein in [intent, *({**k, "symbol": symbol} for k in kinder)]:
+        urteil = pruefe_orderwert(
+            limits,
+            intent=bein,
+            kontowert_usd=live_equity,
+            tws_preis=tws_preis,
+            # Ein angehaengtes Kind schliesst den neuen Elternteil, nicht den
+            # Bestand. Es wird deshalb voll geprueft; sein Wert entspricht dem
+            # des Elternteils, der eben durchging.
+            gehalten=gehalten if bein is intent else None,
+        )
+        if not urteil.erlaubt:
+            return urteil
+    return Urteil(True)
 
 
 def _attached_exits(intent: dict[str, Any]) -> list[dict[str, Any]]:
@@ -3443,6 +3528,19 @@ def _main() -> int:
     # ersten Abruf stehen und ueberlebt als Datei den Neustart, gegen den er
     # schuetzt.
     submitted = SubmittedStore()
+    # T1-471: die Notbremse, einmal beim Start aus bridge.env gelesen.
+    grenzen = limits_aus_config(config)
+    log.info(
+        "Emergency brake (set on this machine only): at most %g %% of the "
+        "account value per order%s, at most %d orders per UTC day.",
+        grenzen.max_order_value_pct,
+        (
+            f" and {grenzen.max_order_value_usd:,.0f} USD"
+            if grenzen.max_order_value_usd is not None
+            else ""
+        ),
+        grenzen.max_orders_per_day,
+    )
     # T1-207: wie weit das Archiv der TWS gelesen ist. Ueberlebt den
     # Neustart, weil der Neustart der Normalfall ist.
     trade_report_store = TradeReportStore()
@@ -3575,7 +3673,7 @@ def _main() -> int:
             )
 
         def _poll() -> None:
-            _handle_pending(api, ibkr, dispatch_id_map, submitted)
+            _handle_pending(api, ibkr, dispatch_id_map, submitted, grenzen)
             report_poll(cockpit)
 
         def _on_reconnected() -> None:

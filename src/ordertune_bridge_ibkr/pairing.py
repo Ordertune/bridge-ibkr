@@ -212,6 +212,19 @@ TWS_EXPORT_DIR={export_dir}
 ORDER_SUBMIT_DELAY_MS=100
 LOG_LEVEL={log_level}
 UPDATE_CHECK_ENABLED={update_check}
+
+# ----------------------------------------------------------------------------
+# Emergency brake  (USER EDITABLE, only on this machine)
+# ----------------------------------------------------------------------------
+# Limits Ordertune's server cannot change. They sit far above any regular
+# order and only matter if the server itself were ever compromised. An order
+# above a limit is not sent; Ordertune shows it as rejected with the reason.
+# Orders that only reduce a position you hold are never stopped by the value
+# limit.
+MAX_ORDER_VALUE_PCT=30
+MAX_ORDERS_PER_DAY=100
+# Optional fixed limit per order in USD, e.g. MAX_ORDER_VALUE_USD=50000
+MAX_ORDER_VALUE_USD=
 """
 
 
