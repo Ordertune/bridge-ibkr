@@ -1,0 +1,24 @@
+# T1-469: Sicherheits-Updates der Bridge kommen als PR. Die Bridge läuft auf
+# Kunden-Rechnern mit Zugriff auf TWS, deshalb auch die Actions des
+# Release-Workflows. Merge wie jeder PR: CI grün, dann J C.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(T1-469)"
+    groups:
+      python-abhaengigkeiten:
+        update-types: [patch, minor]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "chore(T1-469)"
