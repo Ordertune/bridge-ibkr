@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, HttpUrl
+from pydantic import AliasChoices, Field, HttpUrl, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .trade_reports import STANDARD_VERZEICHNIS as DEFAULT_TWS_EXPORT_DIR
@@ -108,6 +108,39 @@ class BridgeConfig(BaseSettings):
         description="Delay between independent order submits, in milliseconds. Protects against IBKR rate limits.",
     )
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(default="INFO")
+
+    # ── T1-471: Notbremse, nur auf dieser Maschine einstellbar ──────────
+    #
+    # Der Server kann diese Werte nicht setzen: sie kommen nur aus bridge.env
+    # oder der Umgebung dieser Maschine. Sie liegen weit ueber jeder
+    # regulaeren Order und sollen nur greifen, wenn der Server selbst
+    # uebernommen wurde. Siehe local_limits.py.
+    max_order_value_pct: float = Field(
+        default=30.0,
+        gt=0,
+        le=1000,
+        description="Emergency brake: largest value of one order as a percentage of the account value read from TWS. Orders that only reduce an existing position are exempt.",
+    )
+    max_order_value_usd: float | None = Field(
+        default=None,
+        gt=0,
+        description="Emergency brake: optional fixed upper limit for the value of one order in USD. Empty = no fixed limit.",
+    )
+    @field_validator("max_order_value_usd", mode="before")
+    @classmethod
+    def _leer_ist_keine_grenze(cls, roh: object) -> object:
+        # Die Vorlage traegt `MAX_ORDER_VALUE_USD=` leer: das heisst „keine
+        # feste Grenze“ und darf den Start nicht scheitern lassen.
+        if isinstance(roh, str) and not roh.strip():
+            return None
+        return roh
+
+    max_orders_per_day: int = Field(
+        default=100,
+        ge=1,
+        le=10000,
+        description="Emergency brake: most orders this Bridge sends to TWS per UTC day, attached exits included.",
+    )
     update_check_enabled: bool = Field(default=True)
 
 
