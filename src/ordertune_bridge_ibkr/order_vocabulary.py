@@ -173,6 +173,7 @@ def is_warning_code(code: int) -> bool:
 # der Bridge laeuft beim Kunden weiter, und der Altbestand ist ohnehin schon
 # geschrieben.
 _MASKIERUNG = re.compile(r"\\u([0-9a-fA-F]{4})")
+_UMBRUCH = re.compile(r"\s*<br\s*/?>\s*", re.IGNORECASE)
 
 
 def unmask_wire_escapes(text: str) -> str:
@@ -183,9 +184,31 @@ def unmask_wire_escapes(text: str) -> str:
     `ib_insync/client.py`) und ist uns nie begegnet; sie mitzuraten hiesse,
     einen Backslash umzudeuten, den eine echte Meldung tragen koennte.
     """
+    # T1-477: IBKR bricht lange Meldungen mit `<br>` um (Token-Pruefung vom
+    # 2026-12-01). Im Cockpit stand das Markup als Text.
+    if "<" in text:
+        text = _UMBRUCH.sub(" ", text)
     if "\\u" not in text:
         return text
     return _MASKIERUNG.sub(lambda m: chr(int(m.group(1), 16)), text)
+
+
+def explicit_rejection_of(trade: object) -> str | None:
+    """T1-477 — nur der belegte Weg: ein Code aus `REJECTION_CODES` im Protokoll.
+
+    Fuer Zustaende, in denen der allgemeine Weg von `rejection_reason_of`
+    nichts entscheidet, vor allem `Inactive`. Am 2026-12-01 lehnte IBKR bei
+    einem Kunden vier Auftraege mit Error 201 ab (Pruefung per Client Portal
+    verlangt). ib_insync setzte `Cancelled`, TWS meldete direkt danach
+    `Inactive` — und die Bridge las `Inactive` als lebend.
+    """
+    for entry in reversed(list(getattr(trade, "log", None) or [])):
+        if getattr(entry, "errorCode", 0) in REJECTION_CODES:
+            message = unmask_wire_escapes(
+                (getattr(entry, "message", "") or "").strip()
+            )
+            return message or "Rejected by IBKR."
+    return None
 
 
 def rejection_reason_of(trade: object) -> str | None:

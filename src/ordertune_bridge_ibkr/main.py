@@ -100,6 +100,7 @@ from .order_vocabulary import (
     WARNING_CODE_MAX,
     WARNING_CODE_MIN,
     cancel_reason_of,
+    explicit_rejection_of,
     is_warning_code,
     rejection_reason_of,
 )
@@ -2068,6 +2069,15 @@ def _make_on_order_status(api: OrdertuneApiClient, dispatch_id_map: dict[int, st
         with _DISPATCH_MAP_LOCK:
             dispatch_id = dispatch_id_map.get(order_id)
         if not dispatch_id:
+            return
+
+        # T1-477: `Inactive` nach einer Ablehnung ist die Leiche, nicht ein
+        # lebender Auftrag. TWS meldet es unmittelbar nach Error 201; ohne
+        # diesen Zweig loeschte die Zeile darunter die Nachpruefung, und die
+        # Plattform las `working`, spaeter `unknown`.
+        if raw == "Inactive" and explicit_rejection_of(trade) is not None:
+            _forget_pending_cancel(dispatch_id)
+            _report_status(api, dispatch_id, trade, "rejected")
             return
 
         # Lebt oder hat gefuellt: eine schwebende Storno-Nachbeobachtung ist
