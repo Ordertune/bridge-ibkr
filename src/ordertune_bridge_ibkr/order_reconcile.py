@@ -38,6 +38,7 @@ from .order_vocabulary import (
     IBKR_TO_WIRE_STATUS,
     LIVE_IBKR_STATES as _LIVE_IBKR_STATES,
     LIVE_WIRE_STATES,
+    explicit_rejection_of,
     rejection_reason_of,
     unmask_wire_escapes,
 )
@@ -312,6 +313,11 @@ def _from_open(
     wire = IBKR_TO_WIRE_STATUS.get(status or "")
     if wire is None or wire not in LIVE_WIRE_STATES:
         return None
+    # T1-477: dieselbe Leiche kann noch in der Liste der offenen stehen.
+    if status == "Inactive":
+        ablehnung = explicit_rejection_of(trade)
+        if ablehnung is not None:
+            return _abgelehnt(d, ablehnung)
 
     menge = _filled_qty(trade)
     if menge is not None and menge > 0:
@@ -369,6 +375,13 @@ def _from_completed(
     ausgelegt. Behaupten ist hier teurer als zugeben.
     """
     status = _status_of(trade)
+    # T1-477: `Inactive` mit Error 201 im Protokoll ist eine Ablehnung, kein
+    # Widerspruch. Das Protokoll kommt ueber `mit_eigenem_protokoll` aus der
+    # laufenden Sitzung.
+    if status == "Inactive":
+        ablehnung = explicit_rejection_of(trade)
+        if ablehnung is not None:
+            return _abgelehnt(d, ablehnung)
     if status in _LIVE_IBKR_STATES or status is None:
         return ReconcileAction(
             dispatch_id=d.dispatch_id,
@@ -510,6 +523,16 @@ def _from_completed(
         error_message=grund,
         # T1-137: IBKR fuehrt ihn als abgeschlossen und nicht als storniert —
         # das Ende steht fest.
+        broker_confirmed_end=True,
+    )
+
+
+def _abgelehnt(d: UnresolvedDispatch, grund: str) -> ReconcileAction:
+    return ReconcileAction(
+        dispatch_id=d.dispatch_id,
+        status="rejected",
+        reason_code="rejected_by_broker",
+        error_message=grund,
         broker_confirmed_end=True,
     )
 
