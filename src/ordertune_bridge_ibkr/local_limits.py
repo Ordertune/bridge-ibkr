@@ -38,12 +38,15 @@ der Short-Menge). Ein Ausstieg darf nie an der Notbremse haengen bleiben.
 - Kein Kontowert aus TWS: die Prozentgrenze kann nicht rechnen und entfaellt
   fuer diese Order (laut protokolliert). Die Grenze in USD und die Tagesgrenze
   gelten weiter.
-- Kein Preis aus irgendeiner Quelle: die Order wird abgewiesen. Eine Order,
-  deren Wert sich nicht abschaetzen laesst, ist genau die, die ein Angreifer
-  schicken wuerde.
+- Kein Preis aus irgendeiner Quelle: die Wertgrenze kann nicht rechnen und
+  entfaellt fuer diese Order (laut protokolliert), die Tagesgrenze gilt
+  weiter. Owner-Entscheid 2026-12-03 (T1-479): vorher wurde die Order
+  abgewiesen, und eine fehlende Kurszufuhr aus TWS vor Handelsbeginn hat so
+  ganze Klammern blockiert.
 """
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -52,6 +55,8 @@ from typing import Any
 # Der Grund, der an der Zeile im Order Management steht. Er beginnt mit einem
 # festen Wort, damit Plattform und Support ihn erkennen.
 GRUND_PRAEFIX = "local_limit"
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -139,12 +144,14 @@ def pruefe_orderwert(
 
     preis = hoechster_preis(intent, tws_preis)
     if preis is None:
-        return Urteil(
-            False,
-            f"{GRUND_PRAEFIX}: no price for {symbol} from TWS or the order, so "
-            "the order value cannot be checked against the limit set on this "
-            "machine.",
+        # T1-479: nur warnen. Die Tagesgrenze ist bereits geprueft.
+        log.warning(
+            "Emergency brake: no price for %s from TWS or the order, so the "
+            "order value cannot be checked against the limit set on this "
+            "machine. The order is sent; the daily limit still applies.",
+            symbol,
         )
+        return Urteil(True)
     wert = qty * preis
 
     if limits.max_order_value_usd is not None and wert > limits.max_order_value_usd:
