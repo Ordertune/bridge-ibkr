@@ -45,6 +45,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # T1-479: v0.37.1 wurde auf einem Stand mit version = "0.37.0" getaggt;
+      # die Bridge meldete sich danach als 0.37.0. Ein Tag muss zur Version
+      # im Code passen, sonst bricht der Release hier ab.
+      - name: Tag und Version stimmen ueberein
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pyproj=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          init=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/ordertune_bridge_ibkr/__init__.py)
+          echo "Tag $tag, pyproject $pyproj, __init__ $init"
+          if [ "$tag" != "$pyproj" ] || [ "$tag" != "$init" ]; then
+            echo "::error::Tag v$tag passt nicht zur Version im Code (pyproject $pyproj, __init__ $init). Erst einen Release-PR mit der Versionsnummer mergen, dann taggen."
+            exit 1
+          fi
+
       # Vor dem Bauen, nicht danach — ein Release, der am letzten Schritt
       # scheitert, hat zehn Minuten Rechenzeit fuer nichts verbraucht.
       - name: Ein Tag-Release ohne Signierung ist eine Entscheidung, kein Versehen
@@ -445,6 +461,22 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # T1-479: v0.37.1 wurde auf einem Stand mit version = "0.37.0" getaggt;
+      # die Bridge meldete sich danach als 0.37.0. Ein Tag muss zur Version
+      # im Code passen, sonst bricht der Release hier ab.
+      - name: Tag und Version stimmen ueberein
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pyproj=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          init=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/ordertune_bridge_ibkr/__init__.py)
+          echo "Tag $tag, pyproject $pyproj, __init__ $init"
+          if [ "$tag" != "$pyproj" ] || [ "$tag" != "$init" ]; then
+            echo "::error::Tag v$tag passt nicht zur Version im Code (pyproject $pyproj, __init__ $init). Erst einen Release-PR mit der Versionsnummer mergen, dann taggen."
+            exit 1
+          fi
 
       - uses: actions/setup-python@v5
         with:
