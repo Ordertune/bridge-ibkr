@@ -124,12 +124,26 @@ def test_tagesgrenze_zaehlt_aus_der_datei_und_ueberlebt_den_neustart(tmp_path) -
     assert "MAX_ORDERS_PER_DAY" in results[0]["error_message"]
 
 
-def test_ohne_preis_wird_abgewiesen(tmp_path) -> None:
+def test_ohne_preis_wird_nur_gewarnt(tmp_path, caplog) -> None:
+    """T1-479 (Owner-Entscheid 2026-12-03): ohne Preis warnen, nicht sperren."""
     api, results = _api(_kauf(1))
     ibkr = _Ibkr(preis=None)
-    m._handle_pending(api, ibkr, {}, SubmittedStore(tmp_path), GRENZEN)
+    with caplog.at_level("WARNING"):
+        m._handle_pending(api, ibkr, {}, SubmittedStore(tmp_path), GRENZEN)
+    assert len(ibkr.platziert) == 1
+    assert results == []
+    assert "no price for NBIS" in caplog.text
+
+
+def test_ohne_preis_gilt_die_tagesgrenze_weiter(tmp_path) -> None:
+    grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None, max_orders_per_day=1)
+    store = SubmittedStore(tmp_path)
+    store.vermerken("frueher-0")
+    api, results = _api(_kauf(1))
+    ibkr = _Ibkr(preis=None)
+    m._handle_pending(api, ibkr, {}, store, grenzen)
     assert ibkr.platziert == []
-    assert "no price" in results[0]["error_message"]
+    assert "MAX_ORDERS_PER_DAY" in results[0]["error_message"]
 
 
 def test_ausstieg_aus_gehaltener_position_ist_nie_gesperrt(tmp_path) -> None:
@@ -160,6 +174,47 @@ def test_abgewiesene_klammer_meldet_auch_die_kinder(tmp_path) -> None:
     m._handle_pending(api, ibkr, {}, SubmittedStore(tmp_path), GRENZEN)
     assert ibkr.platziert == []
     assert {r["dispatchId"] for r in results} == {"disp-1", "kind-1"}
+
+
+def test_moc_kind_ohne_eigenen_preis_erbt_den_preis_des_einstiegs(tmp_path) -> None:
+    """T1-479 — Anlassfall 2026-12-03 (Day Ripper WMT, vor Handelsbeginn).
+
+    TWS lieferte noch keinen Kurs. Der Einstieg trug Limit und Referenzpreis,
+    das MOC-Kind trug keinen Preis und liess die ganze Klammer an „no price"
+    scheitern, bei jedem Versuch.
+    """
+    intent = {
+        "symbol": "WMT",
+        "side": "buy",
+        "qty": 11,
+        "orderType": "day_limit",
+        "lmtPrice": 122.89,
+        "bridgeSizingConfig": {"equityMode": "full_equity", "positionSizePct": 4, "baseEquityAmount": None, "entryPriceReference": 122.89},
+        "attachedExits": [
+            {"dispatchId": "kind-stop", "signalId": "1", "side": "sell", "qty": 11,
+             "orderType": "stop", "lmtPrice": 110.6, "ocaGroup": "OCA_X", "ocaType": 3},
+            {"dispatchId": "kind-moc", "signalId": "2", "side": "sell", "qty": 11,
+             "orderType": "moc", "lmtPrice": None, "ocaGroup": "OCA_X", "ocaType": 3},
+        ],
+    }
+    api, results = _api(intent)
+    # Kontowert so, dass 4 % genau 11 Stueck ergeben (wie am 03.12. beim Kunden).
+    ibkr = _Ibkr(equity=33_800.0, preis=None)
+    m._handle_pending(api, ibkr, {}, SubmittedStore(tmp_path), GRENZEN)
+    assert not any(
+        "no price" in (r.get("error_message") or "") for r in results
+    ), results
+    assert len(ibkr.platziert) >= 1
+
+
+def test_kind_mit_geerbtem_preis_wird_gegen_die_grenze_geprueft() -> None:
+    """Der geerbte Preis zaehlt: ein zu grosses Kind faellt weiter durch."""
+    kind = {"symbol": "WMT", "side": "sell", "qty": 400, "orderType": "moc"}
+    urteil = ll.pruefe_orderwert(
+        GRENZEN, intent=kind, kontowert_usd=100_000.0, tws_preis=100.0, gehalten=None
+    )
+    assert not urteil.erlaubt
+    assert "MAX_ORDER_VALUE_PCT" in (urteil.grund or "")
 
 
 # ── AK2: der Server kann die Grenzen nicht verschieben ──────────────────────
