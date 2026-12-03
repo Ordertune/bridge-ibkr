@@ -162,6 +162,49 @@ def test_abgewiesene_klammer_meldet_auch_die_kinder(tmp_path) -> None:
     assert {r["dispatchId"] for r in results} == {"disp-1", "kind-1"}
 
 
+def test_moc_kind_ohne_eigenen_preis_erbt_den_preis_des_einstiegs(tmp_path) -> None:
+    """T1-479 — Anlassfall 2026-12-03 (Day Ripper WMT, vor Handelsbeginn).
+
+    TWS lieferte noch keinen Kurs. Der Einstieg trug Limit und Referenzpreis,
+    das MOC-Kind trug keinen Preis und liess die ganze Klammer an „no price"
+    scheitern, bei jedem Versuch.
+    """
+    intent = {
+        "symbol": "WMT",
+        "side": "buy",
+        "qty": 11,
+        "orderType": "day_limit",
+        "lmtPrice": 122.89,
+        "bridgeSizingConfig": {"equityMode": "full_equity", "positionSizePct": 4, "baseEquityAmount": None, "entryPriceReference": 122.89},
+        "attachedExits": [
+            {"dispatchId": "kind-stop", "signalId": "1", "side": "sell", "qty": 11,
+             "orderType": "stop", "lmtPrice": 110.6, "ocaGroup": "OCA_X", "ocaType": 3},
+            {"dispatchId": "kind-moc", "signalId": "2", "side": "sell", "qty": 11,
+             "orderType": "moc", "lmtPrice": None, "ocaGroup": "OCA_X", "ocaType": 3},
+        ],
+    }
+    api, results = _api(intent)
+    # Kontowert so, dass 4 % genau 11 Stueck ergeben (wie am 03.12. beim Kunden).
+    ibkr = _Ibkr(equity=33_800.0, preis=None)
+    m._handle_pending(api, ibkr, {}, SubmittedStore(tmp_path), GRENZEN)
+    assert not any(
+        "no price" in (r.get("error_message") or "") for r in results
+    ), results
+    assert len(ibkr.platziert) >= 1
+
+
+def test_kind_ohne_preis_bei_einstieg_ohne_preis_bleibt_abgewiesen(tmp_path) -> None:
+    intent = _kauf(
+        1,
+        attachedExits=[{"dispatchId": "kind-1", "side": "sell", "qty": 1, "orderType": "moc"}],
+    )
+    api, results = _api(intent)
+    ibkr = _Ibkr(preis=None)
+    m._handle_pending(api, ibkr, {}, SubmittedStore(tmp_path), GRENZEN)
+    assert ibkr.platziert == []
+    assert "no price" in results[0]["error_message"]
+
+
 # ── AK2: der Server kann die Grenzen nicht verschieben ──────────────────────
 
 

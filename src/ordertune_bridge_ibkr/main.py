@@ -54,6 +54,7 @@ from . import order_details, paths, trade_reports
 from .capabilities import IBKR_CAPABILITIES
 from .config import load_config
 from .local_limits import (
+    hoechster_preis,
     GRUND_PRAEFIX as LOCAL_LIMIT_PRAEFIX,
     LocalLimits,
     Urteil,
@@ -754,12 +755,19 @@ def _pruefe_notbremse(
             symbol or "?",
         )
 
+    # T1-479: ein Kind ohne eigenen Preis (MOC, Market) erbt den hoechsten
+    # Preis seines Einstiegs. Am 2026-12-03 lieferte TWS vor Handelsbeginn
+    # keinen Kurs; der Einstieg trug Limit und Referenz, das MOC-Kind nichts,
+    # und die ganze Klammer scheiterte an „no price". Sicher bleibt es, weil
+    # `hoechster_preis` nur das Maximum nimmt: der geerbte Preis kann ein Bein
+    # nie billiger machen, als TWS oder sein eigenes Limit es zeigt.
+    eltern_preis = hoechster_preis(intent, tws_preis)
     for bein in [intent, *({**k, "symbol": symbol} for k in kinder)]:
         urteil = pruefe_orderwert(
             limits,
             intent=bein,
             kontowert_usd=live_equity,
-            tws_preis=tws_preis,
+            tws_preis=tws_preis if bein is intent else eltern_preis,
             # Ein angehaengtes Kind schliesst den neuen Elternteil, nicht den
             # Bestand. Es wird deshalb voll geprueft; sein Wert entspricht dem
             # des Elternteils, der eben durchging.
