@@ -49,7 +49,7 @@ from typing import Any, Callable, Iterable
 from zoneinfo import ZoneInfo
 
 from . import __version__, console, failures, order_vocabulary, port_probe
-from .api_client import OrdertuneApiClient
+from .api_client import OrdertuneApiClient, snapshot_body
 from . import order_details, paths, trade_reports
 from .capabilities import IBKR_CAPABILITIES
 from .config import load_config
@@ -80,6 +80,7 @@ from .trading_account import (
     ZIEL_ABWEISEN,
     ZIEL_WARTEN,
     pruefe_zielkonto,
+    pruefe_zielkonto_mehrere,
 )
 from .order_reconcile import (
     als_utc,
@@ -364,6 +365,12 @@ def _dispatch_ist_abgelaufen(
     return frist <= (jetzt or datetime.now(timezone.utc))
 
 
+def _mehrkonten(ibkr: Any) -> tuple[str, ...] | None:
+    """ADV-12 — die freigegebenen Konten eines Bridge-Logins, sonst `None`."""
+    lesen = getattr(ibkr, "mehrkonten", None)
+    return lesen() if callable(lesen) else None
+
+
 def _handle_pending(
     api: OrdertuneApiClient,
     ibkr: IbkrClient,
@@ -371,7 +378,25 @@ def _handle_pending(
     submitted: SubmittedStore,
     limits: LocalLimits | None = None,
 ) -> None:
-    """Poll pending dispatches und submit die konformen an IBKR."""
+    """Poll pending dispatches und submit die konformen an IBKR.
+
+    ADV-12: bei einem Bridge-Login mit mehreren Konten liest und handelt jeder
+    Auftrag im Fokus seines Zielkontos; danach ist der Fokus immer geloest.
+    """
+    try:
+        _handle_pending_orders(api, ibkr, dispatch_id_map, submitted, limits)
+    finally:
+        if _mehrkonten(ibkr) is not None:
+            ibkr.fokus_setzen(None)
+
+
+def _handle_pending_orders(
+    api: OrdertuneApiClient,
+    ibkr: IbkrClient,
+    dispatch_id_map: dict[int, str],
+    submitted: SubmittedStore,
+    limits: LocalLimits | None = None,
+) -> None:
     limits = limits or STANDARD_GRENZEN
     try:
         resp = api.get_pending()
@@ -382,9 +407,13 @@ def _handle_pending(
     if not resp.pending and not resp.cancelling:
         return
 
-    live_equity = ibkr.get_live_equity()
+    konten = _mehrkonten(ibkr)
+    # ADV-12: bei mehreren Konten je Auftrag, im Fokus seines Zielkontos.
+    live_equity = ibkr.get_live_equity() if konten is None else 0.0
 
     for order in resp.pending:
+        if konten is not None:
+            ibkr.fokus_setzen(None)
         # T1-88b F7 — der zweite von zwei Riegeln.
         #
         # Der erste sitzt serverseitig in der WHERE-Klausel des Abholpfads.
@@ -440,8 +469,13 @@ def _handle_pending(
         #
         # Vor dem Sizing-Abgleich: wurde die Menge fuer ein anderes Konto
         # gerechnet, ist das der Grund, nicht eine Mengenabweichung.
-        handelskonto = ibkr.trading_account()
-        urteil, text = pruefe_zielkonto(intent.get("targetAccountId"), handelskonto)
+        if konten is None:
+            handelskonto = ibkr.trading_account()
+            urteil, text = pruefe_zielkonto(intent.get("targetAccountId"), handelskonto)
+        else:
+            # ADV-12: Zielkonto muss freigegeben sein und in TWS stehen.
+            ziel = intent.get("targetAccountId")
+            urteil, text = pruefe_zielkonto_mehrere(ziel, konten, ibkr.managed_accounts())
         if urteil == ZIEL_WARTEN:
             log.warning("Dispatch %s: %s", order.dispatch_id, text)
             continue
@@ -452,6 +486,19 @@ def _handle_pending(
             for dispatch_id in [order.dispatch_id, *(k["dispatchId"] for k in _attached_exits(intent))]:
                 _report_rejected(api, dispatch_id, f"{ACCOUNT_MISMATCH}: {text}")
             continue
+        if konten is not None:
+            # Ab hier lesen Kapital, Bestand, Kurs und `order.account` nur
+            # dieses Konto. Ist es doch nicht handelbar, faellt alles auf None.
+            ibkr.fokus_setzen(ziel)
+            handelskonto = ibkr.trading_account()
+            if handelskonto != ziel:
+                log.warning(
+                    "Dispatch %s: account %s is not tradable right now. Holding it.",
+                    order.dispatch_id,
+                    mask_account(ziel),
+                )
+                continue
+            live_equity = ibkr.get_live_equity()
 
         # ── Sizing-Recompute-Check ────────────────────────────────────
         sizing_conf = intent.get("bridgeSizingConfig")
@@ -694,6 +741,8 @@ def _handle_pending(
             ib_order_id,
         )
 
+    if konten is not None:
+        ibkr.fokus_setzen(None)
     for dispatch_id in resp.cancelling:
         _handle_cancel(ibkr, dispatch_id)
 
@@ -1809,16 +1858,58 @@ def _handle_heartbeat(
             managed_accounts=ibkr.managed_accounts(),
             # T1-405: der gemessene Auftragszugriff. Bis 0.35.1 nur lokal.
             write_access=ibkr.write_access().state,
+            # ADV-12: je freigegebenem Konto eines Bridge-Logins. `None` laesst
+            # das Feld weg (interactive.ordertune.com, oder noch keine Antwort).
+            account_snapshots=_schnappschuesse_je_konto(ibkr),
         )
         # T1-414: das Handelskonto gilt ab dem naechsten Lesen und fuer jeden
         # folgenden Auftrag. Sagt die Plattform nichts (aeltere Fassung),
         # bleibt alles, wie es war.
         if antwort.konto_gemeldet:
             ibkr.set_trading_account(antwort.konto)
+            # ADV-12: nur eine lesbare Antwort aendert die Kontenliste; ohne
+            # `tradingAccountIds` faellt die Bridge in den Betrieb mit einem Konto.
+            ibkr.set_trading_accounts(antwort.konten)
         return snap, None
     except Exception as exc:
         log.warning("heartbeat push failed: %s", exc)
         return None, exc
+
+
+def _schnappschuesse_je_konto(ibkr: IbkrClient) -> list[dict[str, Any]] | None:
+    """ADV-12 — je freigegebenem Konto, das TWS nennt, ein Schnappschuss.
+
+    Ein Konto, das TWS nicht nennt oder dessen Lesen scheitert, fehlt in der
+    Liste: fehlend heisst „unbekannt", nicht „leer" (T1-99).
+    """
+    konten = _mehrkonten(ibkr)
+    if konten is None:
+        return None
+    verwaltet = ibkr.managed_accounts() or []
+    out: list[dict[str, Any]] = []
+    for konto in konten:
+        if konto not in verwaltet:
+            continue
+        try:
+            with ibkr.fuer_konto(konto):
+                snap = ibkr.account_snapshot()
+        except Exception as exc:  # noqa: BLE001 - ein Konto haelt die anderen nicht auf
+            log.warning("heartbeat: could not read account %s (%s).", mask_account(konto), exc)
+            continue
+        if snap.account != konto:
+            continue
+        out.append(
+            snapshot_body(
+                snap.cash,
+                snap.equity,
+                snap.currency,
+                snap.positions,
+                account=konto,
+                fx_rate_usd=snap.fx_rate_usd,
+                account_metrics=snap.metrics,
+            )
+        )
+    return out
 
 
 TERMINAL_STATES = {"filled", "cancelled", "rejected", "expired"}
