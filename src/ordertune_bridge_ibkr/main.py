@@ -105,11 +105,7 @@ from .order_vocabulary import (
     is_warning_code,
     rejection_reason_of,
 )
-from .position_sizing import (
-    SizingConfig,
-    recompute_qty,
-    sizing_drift_exceeds_threshold,
-)
+from .position_sizing import sizing_drift_message
 from .update_check import emit_update_warning_if_any
 
 log = logging.getLogger(__name__)
@@ -454,37 +450,25 @@ def _handle_pending(
             continue
 
         # ── Sizing-Recompute-Check ────────────────────────────────────
+        #
+        # T1-481: Regel und Text stehen in position_sizing.sizing_drift_message.
+        # Geht die Pruefung durch, bleibt die Menge die des Servers.
         sizing_conf = intent.get("bridgeSizingConfig")
         if sizing_conf and live_equity > 0:
             server_qty = int(intent.get("qty", 0))
-            cfg = SizingConfig(
-                equity_mode=sizing_conf["equityMode"],
-                position_size_pct=float(sizing_conf["positionSizePct"]),
-                base_equity_amount=(
-                    float(sizing_conf["baseEquityAmount"])
-                    if sizing_conf.get("baseEquityAmount") is not None
-                    else None
-                ),
-            )
-            entry_ref = float(sizing_conf["entryPriceReference"])
-            recomputed = recompute_qty(cfg, entry_ref, live_equity)
-            if sizing_drift_exceeds_threshold(server_qty, recomputed):
+            drift_text = sizing_drift_message(server_qty, sizing_conf, live_equity)
+            if drift_text is not None:
                 log.warning(
-                    "Sizing drift for dispatch %s: server_qty=%d recomputed=%d (live_equity=%.2f). Rejecting.",
+                    "Sizing drift for dispatch %s: %s Rejecting.",
                     order.dispatch_id,
-                    server_qty,
-                    recomputed,
-                    live_equity,
+                    drift_text,
                 )
                 try:
                     api.result_order(
                         order.dispatch_id,
                         status="rejected",
                         reason_code="sizing_drift",
-                        error_message=(
-                            f"Server-Menge {server_qty}, hier neu berechnet "
-                            f"{recomputed} bei Depotwert {live_equity:.2f}."
-                        ),
+                        error_message=drift_text,
                     )
                 except Exception as exc:
                     log.error("result_order failed for %s: %s", order.dispatch_id, exc)

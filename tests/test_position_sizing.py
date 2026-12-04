@@ -36,3 +36,65 @@ def test_drift_zero_server_qty():
     # Server sagt 0 aber Bridge computet nicht-0 → drift = True
     assert sizing_drift_exceeds_threshold(server_qty=0, recomputed_qty=5)
     assert not sizing_drift_exceeds_threshold(server_qty=0, recomputed_qty=0)
+
+
+# ── T1-481: Dezimalwert statt gerundeter Menge ─────────────────────────────
+#
+# Anlassfall 04.12.2026, SWK Peak Reload - Large Cap, 0,5 %, Limit 105.73:
+# Server rechnete mit 95153.49 → 4.4998 → 4, die Bridge mit 95157.40 →
+# 4.5000 → 5. Die alte Regel lehnte ab (25 % „Drift“ bei 3,91 $ Unterschied).
+
+from ordertune_bridge_ibkr.position_sizing import sizing_drift_message
+
+_SWK_CONF = {
+    "equityMode": "full_equity",
+    "positionSizePct": 0.5,
+    "baseEquityAmount": None,
+    "entryPriceReference": 105.73,
+    "serverEquityAsOf": "2026-12-04T08:10:46.132Z",
+}
+
+
+def test_swk_rundungskante_geht_mit_dezimalwert_durch():
+    conf = {**_SWK_CONF, "serverRawQty": 95153.49436196635 * 0.005 / 105.73}
+    assert sizing_drift_message(4, conf, 95157.40) is None
+
+
+def test_swk_ohne_dezimalwert_bleibt_die_alte_regel():
+    # Server ohne T1-481: gleiche Ablehnung und gleicher Text wie bisher.
+    msg = sizing_drift_message(4, dict(_SWK_CONF), 95157.40)
+    assert msg == "Server-Menge 4, hier neu berechnet 5 bei Depotwert 95157.40."
+
+
+def test_veralteter_depotwert_wird_weiter_abgelehnt():
+    # Server rechnete mit 100k, das Konto hat inzwischen 90k: 10 % weniger.
+    conf = {**_SWK_CONF, "serverRawQty": 100_000 * 0.005 / 105.73}
+    msg = sizing_drift_message(5, conf, 90_000)
+    assert msg is not None
+    assert msg.startswith("Server-Menge 5 (4.73), hier neu berechnet 4.26 bei Depotwert 90000.00")
+
+
+def test_grenze_fuenf_prozent():
+    conf = {**_SWK_CONF, "serverRawQty": 10.0}
+    eq_fuer = lambda raw: raw * 105.73 / 0.005
+    assert sizing_drift_message(10, conf, eq_fuer(10.49)) is None
+    assert sizing_drift_message(10, conf, eq_fuer(9.51)) is None
+    assert sizing_drift_message(10, conf, eq_fuer(10.51)) is not None
+    assert sizing_drift_message(10, conf, eq_fuer(9.49)) is not None
+
+
+def test_fester_betrag_vergleicht_gegen_den_festen_betrag():
+    conf = {
+        **_SWK_CONF,
+        "equityMode": "fixed_base",
+        "baseEquityAmount": 50_000.0,
+        "serverRawQty": 50_000 * 0.005 / 105.73,
+    }
+    # Der Live-Depotwert spielt bei festem Betrag keine Rolle.
+    assert sizing_drift_message(2, conf, 999_999) is None
+
+
+def test_unbrauchbarer_dezimalwert_faellt_auf_die_alte_regel_zurueck():
+    for kaputt in (0, -1, "x", None, float("nan")):
+        conf = {**_SWK_CONF, "serverRawQty": kaputt}
+        assert sizing_drift_message(4, conf, 95157.40) is not None, kaputt
