@@ -43,7 +43,7 @@ jobs:
       ERWARTETER_HERAUSGEBER: "Order Dynamics GmbH"
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # T1-479: v0.37.1 wurde auf einem Stand mit version = "0.37.0" getaggt;
       # die Bridge meldete sich danach als 0.37.0. Ein Tag muss zur Version
@@ -460,7 +460,7 @@ jobs:
       INSTALLER: ordertune-bridge-ibkr-linux-installer.sh
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # T1-479: v0.37.1 wurde auf einem Stand mit version = "0.37.0" getaggt;
       # die Bridge meldete sich danach als 0.37.0. Ein Tag muss zur Version
