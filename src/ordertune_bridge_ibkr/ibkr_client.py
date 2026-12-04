@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -248,6 +250,13 @@ def resolve_account_currency(acct_values: list[AccountValue]) -> str | None:
 
 
 class IbkrClient:
+    # ADV-12: die Konten, an die ein Bridge-Login senden darf. `None`: die
+    # Plattform kennt das Feld nicht, es gilt allein `_vorgabe_konto`.
+    _konten: tuple[str, ...] | None = None
+    # ADV-12: das Konto, fuer das gerade gelesen oder gehandelt wird; gesetzt
+    # nur ueber `fuer_konto` oder `fokus_setzen`.
+    _fokus: str | None = None
+
     def __init__(self, host: str, port: int, client_id: int) -> None:
         self._host = host
         self._port = port
@@ -288,6 +297,8 @@ class IbkrClient:
         # ib_insync verweigert ein zweites Abo fuer dasselbe Konto, und nach
         # einer Trennung ist das alte weg. Deshalb je Sitzung geleert.
         self._pnl_account: str | None = None
+        # ADV-12: bei mehreren Konten laeuft je Konto ein eigenes P&L-Abo.
+        self._pnl_konten: set[str] = set()
 
     def _on_error(self, reqId: int, errorCode: int, errorString: str, *_: Any) -> None:
         """Sammelt die Fehler, die TWS von sich aus schickt.
@@ -341,6 +352,7 @@ class IbkrClient:
         self._portfolio_abo_konto = None
         self._client_id_refused = None
         self._pnl_account = None
+        self._pnl_konten = set()
         try:
             self._ib.connect(self._host, self._port, clientId=self._client_id)
         except Exception as exc:
@@ -595,6 +607,10 @@ class IbkrClient:
         verdeckten die Werte anderer Konten ein leeres Handelskonto.
         """
 
+        # ADV-12: im Block `fuer_konto` nie ueber alle Konten lesen.
+        if account is None and self._fokus is not None:
+            return []
+
         def lesen() -> list[AccountValue]:
             werte: list[AccountValue] = self._ib.accountValues()
             if account is None:
@@ -695,7 +711,19 @@ class IbkrClient:
         danach laufend. Der erste Herzschlag hat deshalb meist noch keine
         Werte; IBKR meldet bis dahin `nan`, und `_opt` laesst das weg.
         """
-        if self._pnl_account != account:
+        if self._konten is not None:
+            if account not in self._pnl_konten and account != self._pnl_account:
+                try:
+                    self._ib.reqPnL(account)
+                    self._pnl_konten.add(account)
+                except Exception as exc:  # noqa: BLE001 - Kennzahl, kein Handel
+                    log.warning(
+                        "Could not subscribe to the daily P&L of %s (%s).",
+                        mask_account(account),
+                        exc,
+                    )
+                    return {}
+        elif self._pnl_account != account:
             # T1-414: das Handelskonto kann im laufenden Betrieb wechseln. Das
             # alte Abo wuerde sonst bis zum Sitzungsende weiterlaufen.
             if self._pnl_account is not None:
@@ -796,6 +824,9 @@ class IbkrClient:
         # zu grosses Budget frei. Am Ende steht die Leerposition auf einem
         # Long-Konto, gegen die T1-95 angetreten ist.
         account = self._trading_account()
+        # ADV-12: im Block `fuer_konto` nie ueber alle Konten lesen.
+        if account is None and self._fokus is not None:
+            return None
         # Einmal je Sitzung. Der Heartbeat kommt jede Minute, und eine Warnung
         # je Schlag ist dasselbe Rauschen, das BUG-99-2 im Protokoll der
         # Plattform abgestellt hat — nur eine Ebene tiefer.
@@ -868,9 +899,14 @@ class IbkrClient:
         Papier, gewaenne sonst dessen Zeile ueber die Kontraktkennung.
         """
         if account is None:
-            return list(self._ib.portfolio())
+            return [] if self._fokus is not None else list(self._ib.portfolio())
         items = list(self._ib.portfolio(account))
-        if items or self._portfolio_abo_konto == account:
+        if self._portfolio_abo_konto == account:
+            return items
+        # ADV-12: TWS liefert Portfolio-Zeilen nur fuer EIN abonniertes Konto.
+        # Bei mehreren Konten wuerden die Kurse der anderen still veralten;
+        # deshalb wird beim Wechsel neu abonniert, auch wenn Zeilen da sind.
+        if items and self._konten is None:
             return items
         self._portfolio_abo_konto = account
         try:
@@ -991,6 +1027,42 @@ class IbkrClient:
         # gelesen hat, war der Befund.
         return konten or None
 
+    def set_trading_accounts(self, konten: tuple[str, ...] | None) -> None:
+        """ADV-12 — die Kontenliste eines Bridge-Logins aus der Heartbeat-Antwort."""
+        if konten != self._konten:
+            log.info(
+                "Accounts cleared by Ordertune: %s",
+                ", ".join(mask_account(k) for k in konten) if konten else "none",
+            )
+        self._konten = konten
+
+    def mehrkonten(self) -> tuple[str, ...] | None:
+        """ADV-12 — die freigegebenen Konten, oder `None` ohne Bridge-Login."""
+        return self._konten
+
+    @contextmanager
+    def fuer_konto(self, konto: str) -> Iterator[None]:
+        """ADV-12 — lesen und handeln fuer genau dieses Konto.
+
+        Innerhalb des Blocks antworten `trading_account`, `account_snapshot`,
+        `get_live_equity`, `held_quantity` und `reference_price` fuer dieses
+        Konto, als waere es das einzige. Ein Konto, das die Plattform nicht
+        freigegeben hat, ergibt `None` (fail-closed).
+        """
+        vorher = self._fokus
+        self.fokus_setzen(konto)
+        try:
+            yield
+        finally:
+            self.fokus_setzen(vorher)
+
+    def fokus_setzen(self, konto: str | None) -> None:
+        """ADV-12 — wie `fuer_konto`, fuer Schleifen, die ein `with` nicht fassen.
+
+        Wer setzt, loest auch wieder (`None`), in einem `finally`.
+        """
+        self._fokus = konto
+
     def set_trading_account(self, konto: str | None) -> None:
         """T1-414 — die Vorgabe der Plattform aus der Heartbeat-Antwort."""
         if konto != self._vorgabe_konto:
@@ -1014,6 +1086,11 @@ class IbkrClient:
             accounts = [a for a in self._ib.managedAccounts() if a]
         except Exception:  # pragma: no cover - defensiv
             return None
+        # ADV-12: im Block `fuer_konto` gilt nur dieses Konto, und nur wenn die
+        # Plattform es freigegeben hat und TWS es nennt.
+        if self._fokus is not None:
+            frei = self._konten is not None and self._fokus in self._konten
+            return self._fokus if frei and self._fokus in accounts else None
         # T1-414: die Vorgabe der Plattform, wenn sie im Login steht.
         fehlt = bool(self._vorgabe_konto) and self._vorgabe_konto not in accounts
         if fehlt and self._vorgabe_gewarnt != self._vorgabe_konto:

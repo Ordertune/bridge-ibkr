@@ -221,6 +221,90 @@ class BridgePendingResponse:
     cancelling: list[str]  # dispatch_ids
 
 
+def snapshot_body(
+    cash: float,
+    equity: float,
+    currency: str | None,
+    positions: list[dict[str, Any]] | None,
+    *,
+    account: str | None = None,
+    fx_rate_usd: float | None = None,
+    managed_accounts: list[str] | None = None,
+    account_metrics: dict[str, float] | None = None,
+    capabilities: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Ein Kontoschnappschuss in Leitungsform.
+
+    ADV-12: eigene Funktion, weil ein Bridge-Login ihn je Konto wiederholt
+    (`accountSnapshots`), im selben Format wie `accountSnapshot`.
+    """
+    snapshot: dict[str, Any] = {
+        "cash": float(cash),
+        "equity": float(equity),
+        "currency": currency,
+    }
+    # T1-99: `positions=None` heisst „ich weiss es gerade nicht", und die
+    # einzige Art, das auf der Leitung zu sagen, ist das Feld wegzulassen.
+    # Ein leeres Array heisst „das Konto haelt nichts" — eine Aussage, die
+    # auf der Plattform Positionen schliesst. Die beiden zu verwechseln hat
+    # am 2026-08-18 zwei echte Positionen aus den Buechern genommen.
+    #
+    # Setzt eine Plattform-Version voraus, die das Feld optional fuehrt
+    # (t1 ab T1-99). Gegen eine aeltere gaebe es hier ein 422.
+    if positions is not None:
+        snapshot["positions"] = [_wire_position(p) for p in positions]
+    # T1-107: WER hier spricht.
+    #
+    # Nicht redundant zur Kennung je Position: ein leergeraeumtes Konto
+    # liefert `positions: []` und damit null Zeilenkennungen — ohne dieses
+    # Feld waere dieser Koerper von „alte Bridge" nicht unterscheidbar.
+    # Ausserdem stammen `cash`, `equity` und `currency` ohnehin aus einer
+    # Kontoabfrage ohne Kontoargument, sind also Aussagen ueber die
+    # Verbindung.
+    #
+    # Weggelassen, wenn `_trading_account()` nichts liefert — das ist der
+    # Mehrkonten-Fall, in dem die Bridge ausdruecklich nicht raet.
+    if account:
+        snapshot["accountId"] = account
+    # T1-252 — der GEDREHTE Kurs: `equity * fxRateUsd` ist der Depotwert
+    # in USD. Weggelassen, wenn er sich nicht zweifelsfrei bilden liess;
+    # die Plattform blockiert dann wie vor T1-252.
+    #
+    # Das Feld ist bewusst OPTIONAL auf der Leitung. Eine aeltere Plattform
+    # kennt es nicht und ignoriert es, eine neuere sieht sein Fehlen als
+    # „kein Kurs" — beides ist der Zustand von heute. Deshalb braucht
+    # dieser Vorgang keinen Stichtag und keinen Zwang zur Aktualisierung;
+    # im Feld laufen 0.22.0 bis 0.30.0.
+    if fx_rate_usd is not None:
+        snapshot["fxRateUsd"] = float(fx_rate_usd)
+    # T1-276 — ALLE Konten unter diesem Login, nicht nur das Handelskonto.
+    #
+    # Die Ergaenzung zu `accountId` oben: dort steht, WO gehandelt wird (und
+    # bei mehreren verwalteten Konten ausdruecklich nichts), hier steht, WAS
+    # unter dem Login haengt. Erst beide zusammen trennen „alte Fassung" von
+    # „mehrere Konten" — bis T1-276 trug ein fehlendes `accountId` beides.
+    #
+    # `None` heisst „nicht erhoben" und wird weggelassen, ein leeres Array
+    # ist eine Aussage. Setzt eine Plattform ab T1-276 voraus; gegen eine
+    # aeltere gaebe es ein 422, weil der Koerper dort `.strict()` geprueft
+    # wird. Deshalb geht die Plattform zuerst live.
+    if managed_accounts is not None:
+        snapshot["managedAccounts"] = list(managed_accounts)
+    # T1-335 — Margin und Tagesergebnis fuer die Portfolio-Seite.
+    #
+    # Nur die Felder, die IBKR geliefert hat; ein leeres Objekt wird gar
+    # nicht erst gesendet. Setzt eine Plattform ab T1-335 voraus, denn der
+    # Koerper wird dort `.strict()` geprueft und eine aeltere antwortet mit
+    # 422. Deshalb geht die Plattform zuerst live.
+    if account_metrics:
+        snapshot["accountMetrics"] = {
+            k: float(v) for k, v in account_metrics.items()
+        }
+    if capabilities is not None:
+        snapshot["capabilities"] = capabilities
+    return snapshot
+
+
 class OrdertuneApiClient:
     def __init__(
         self,
@@ -304,6 +388,7 @@ class OrdertuneApiClient:
         managed_accounts: list[str] | None = None,
         account_metrics: dict[str, float] | None = None,
         write_access: str | None = None,
+        account_snapshots: list[dict[str, Any]] | None = None,
     ) -> HeartbeatAntwort:
         """PUT /heartbeat → {bridgeVersion, gatewayStatus, accountSnapshot{...}}
 
@@ -317,76 +402,28 @@ class OrdertuneApiClient:
         Leitung und darf `null` sein: das heisst „der Client konnte sie nicht
         eindeutig bestimmen", nicht „ist schon USD".
         """
-        snapshot: dict[str, Any] = {
-            "cash": float(cash),
-            "equity": float(equity),
-            "currency": currency,
-        }
-        # T1-99: `positions=None` heisst „ich weiss es gerade nicht", und die
-        # einzige Art, das auf der Leitung zu sagen, ist das Feld wegzulassen.
-        # Ein leeres Array heisst „das Konto haelt nichts" — eine Aussage, die
-        # auf der Plattform Positionen schliesst. Die beiden zu verwechseln hat
-        # am 2026-08-18 zwei echte Positionen aus den Buechern genommen.
-        #
-        # Setzt eine Plattform-Version voraus, die das Feld optional fuehrt
-        # (t1 ab T1-99). Gegen eine aeltere gaebe es hier ein 422.
-        if positions is not None:
-            snapshot["positions"] = [_wire_position(p) for p in positions]
-        # T1-107: WER hier spricht.
-        #
-        # Nicht redundant zur Kennung je Position: ein leergeraeumtes Konto
-        # liefert `positions: []` und damit null Zeilenkennungen — ohne dieses
-        # Feld waere dieser Koerper von „alte Bridge" nicht unterscheidbar.
-        # Ausserdem stammen `cash`, `equity` und `currency` ohnehin aus einer
-        # Kontoabfrage ohne Kontoargument, sind also Aussagen ueber die
-        # Verbindung.
-        #
-        # Weggelassen, wenn `_trading_account()` nichts liefert — das ist der
-        # Mehrkonten-Fall, in dem die Bridge ausdruecklich nicht raet.
-        if account:
-            snapshot["accountId"] = account
-        # T1-252 — der GEDREHTE Kurs: `equity * fxRateUsd` ist der Depotwert
-        # in USD. Weggelassen, wenn er sich nicht zweifelsfrei bilden liess;
-        # die Plattform blockiert dann wie vor T1-252.
-        #
-        # Das Feld ist bewusst OPTIONAL auf der Leitung. Eine aeltere Plattform
-        # kennt es nicht und ignoriert es, eine neuere sieht sein Fehlen als
-        # „kein Kurs" — beides ist der Zustand von heute. Deshalb braucht
-        # dieser Vorgang keinen Stichtag und keinen Zwang zur Aktualisierung;
-        # im Feld laufen 0.22.0 bis 0.30.0.
-        if fx_rate_usd is not None:
-            snapshot["fxRateUsd"] = float(fx_rate_usd)
-        # T1-276 — ALLE Konten unter diesem Login, nicht nur das Handelskonto.
-        #
-        # Die Ergaenzung zu `accountId` oben: dort steht, WO gehandelt wird (und
-        # bei mehreren verwalteten Konten ausdruecklich nichts), hier steht, WAS
-        # unter dem Login haengt. Erst beide zusammen trennen „alte Fassung" von
-        # „mehrere Konten" — bis T1-276 trug ein fehlendes `accountId` beides.
-        #
-        # `None` heisst „nicht erhoben" und wird weggelassen, ein leeres Array
-        # ist eine Aussage. Setzt eine Plattform ab T1-276 voraus; gegen eine
-        # aeltere gaebe es ein 422, weil der Koerper dort `.strict()` geprueft
-        # wird. Deshalb geht die Plattform zuerst live.
-        if managed_accounts is not None:
-            snapshot["managedAccounts"] = list(managed_accounts)
-        # T1-335 — Margin und Tagesergebnis fuer die Portfolio-Seite.
-        #
-        # Nur die Felder, die IBKR geliefert hat; ein leeres Objekt wird gar
-        # nicht erst gesendet. Setzt eine Plattform ab T1-335 voraus, denn der
-        # Koerper wird dort `.strict()` geprueft und eine aeltere antwortet mit
-        # 422. Deshalb geht die Plattform zuerst live.
-        if account_metrics:
-            snapshot["accountMetrics"] = {
-                k: float(v) for k, v in account_metrics.items()
-            }
-        if capabilities is not None:
-            snapshot["capabilities"] = capabilities
-
+        snapshot = snapshot_body(
+            cash,
+            equity,
+            currency,
+            positions,
+            account=account,
+            fx_rate_usd=fx_rate_usd,
+            managed_accounts=managed_accounts,
+            account_metrics=account_metrics,
+            capabilities=capabilities,
+        )
         body: dict[str, Any] = {
             "bridgeVersion": __version__,
             "gatewayStatus": _GATEWAY_STATUS_WIRE.get(gateway_status, gateway_status),
             "accountSnapshot": snapshot,
         }
+        # ADV-12 — je freigegebenem Konto eines Bridge-Logins ein Schnappschuss.
+        # Nur gesetzt, wenn die Plattform `tradingAccountIds` geschickt hat;
+        # interactive.ordertune.com prueft den Koerper `.strict()` und kennt
+        # das Feld nicht.
+        if account_snapshots is not None:
+            body["accountSnapshots"] = account_snapshots
         # T1-249 — was der TWS-Export tatsaechlich hergibt.
         #
         # Bisher lief der Leser auf dem Rechner des Kunden und schrieb ins
