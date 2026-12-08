@@ -52,7 +52,7 @@ from . import paths
 log = logging.getLogger(__name__)
 
 DATEINAME = "submitted-dispatches.json"
-# T1-494 — welche Vermerke zur Tagesgrenze der Notbremse zaehlen. Eigene Datei,
+# T1-495 — welche Vermerke zur Tagesgrenze der Notbremse zaehlen. Eigene Datei,
 # damit `DATEINAME` sein Format behaelt und eine aeltere Bridge nach einem
 # Zurueckstufen weiter liest, was sie kennt.
 ZAEHL_DATEINAME = "brake-day-count.json"
@@ -101,7 +101,7 @@ class SubmittedStore:
             return sum(1 for wann in self._eintraege.values() if wann >= zeitpunkt)
 
     def gezaehlt_seit(self, zeitpunkt: float) -> int:
-        """T1-494 — wie viele zaehlende Absendungen seit `zeitpunkt`.
+        """T1-495 — wie viele zaehlende Absendungen seit `zeitpunkt`.
 
         Grundlage der Tagesgrenze. Eine Klammer zaehlt einmal (nur ihr
         Elternteil), ein Ausstieg aus gehaltener Position gar nicht. Am
@@ -188,7 +188,7 @@ class SubmittedStore:
         self._gezaehlt_laden()
 
     def _gezaehlt_laden(self) -> None:
-        # Fehlt die Datei (erste Version mit T1-494), beginnt der Zaehler bei
+        # Fehlt die Datei (erste Version mit T1-495), beginnt der Zaehler bei
         # null. Das ist hoechstens ein Tag mit grosszuegigerer Grenze.
         try:
             daten = json.loads(self._zaehl_path.read_text(encoding="utf-8"))

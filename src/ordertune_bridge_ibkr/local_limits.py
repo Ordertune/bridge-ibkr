@@ -25,7 +25,7 @@ erscheinen laesst (Maximum), nie billiger.
 
 1. **Orders je Tag** (UTC), gezaehlt aus dem Absende-Vermerk
    (`SubmittedStore`). Der Zaehler ueberlebt deshalb einen Neustart.
-   T1-494: Gezaehlt wird je Absendung, eine Klammer (Einstieg mit Stop und
+   T1-495: Gezaehlt wird je Absendung, eine Klammer (Einstieg mit Stop und
    Schlussauktion) zaehlt also einmal. Ein Ausstieg, der eine gehaltene
    Position nur verkleinert, zaehlt nicht und wird von der Tagesgrenze nie
    gestoppt. Am 2026-12-08 hat die Grenze nach einem Release all alle 32
@@ -75,7 +75,7 @@ class LocalLimits:
 class Urteil:
     erlaubt: bool
     grund: str | None = None
-    # T1-494: ob die Absendung zur Tagesgrenze zaehlt. False fuer einen
+    # T1-495: ob die Absendung zur Tagesgrenze zaehlt. False fuer einen
     # Ausstieg aus gehaltener Position.
     zaehlt: bool = True
 
@@ -115,7 +115,7 @@ def hoechster_preis(intent: dict[str, Any], tws_preis: float | None) -> float | 
 def zaehlt_zur_tagesgrenze(
     intent: dict[str, Any], kinder: list[dict[str, Any]], gehalten: float | None
 ) -> bool:
-    """T1-494 — ob diese Absendung die Tagesgrenze belastet.
+    """T1-495 — ob diese Absendung die Tagesgrenze belastet.
 
     Eine Klammer zaehlt einmal (ueber ihren Elternteil), ein Ausstieg, der
     nur eine gehaltene Position verkleinert, gar nicht.
