@@ -52,6 +52,10 @@ from . import paths
 log = logging.getLogger(__name__)
 
 DATEINAME = "submitted-dispatches.json"
+# T1-494 — welche Vermerke zur Tagesgrenze der Notbremse zaehlen. Eigene Datei,
+# damit `DATEINAME` sein Format behaelt und eine aeltere Bridge nach einem
+# Zurueckstufen weiter liest, was sie kennt.
+ZAEHL_DATEINAME = "brake-day-count.json"
 
 # Wie lange ein Eintrag mitgefuehrt wird. Deutlich mehr als die 24 Stunden, die
 # ein Dispatch auf der Plattform gilt, damit der Riegel den Auftrag ueberlebt,
@@ -72,8 +76,12 @@ class SubmittedStore:
         # anderswo ein leerer Riegel.
         basis = paths.run_dir() if state_dir is None else Path(state_dir)
         self._path = basis / DATEINAME
+        self._zaehl_path = basis / ZAEHL_DATEINAME
         self._lock = threading.Lock()
         self._eintraege: dict[str, float] = {}
+        self._gezaehlt: set[str] = set()
+        # Stand der Zaehldatei auf der Platte: neu geschrieben wird nur bei Aenderung.
+        self._gezaehlt_gespeichert: set[str] = set()
         self._schreibbar = True
         self._laden()
 
@@ -92,6 +100,21 @@ class SubmittedStore:
         with self._lock:
             return sum(1 for wann in self._eintraege.values() if wann >= zeitpunkt)
 
+    def gezaehlt_seit(self, zeitpunkt: float) -> int:
+        """T1-494 — wie viele zaehlende Absendungen seit `zeitpunkt`.
+
+        Grundlage der Tagesgrenze. Eine Klammer zaehlt einmal (nur ihr
+        Elternteil), ein Ausstieg aus gehaltener Position gar nicht. Am
+        2026-12-08 zaehlte jedes Klammer-Bein einzeln, und die Grenze von 100
+        stoppte nach einem Release all alle 32 Ausstiege des Tages.
+        """
+        with self._lock:
+            return sum(
+                1
+                for kennung in self._gezaehlt
+                if self._eintraege.get(kennung, 0.0) >= zeitpunkt
+            )
+
     @property
     def schreibbar(self) -> bool:
         """False heisst: der Riegel ueberlebt keinen Neustart. Laut sagen."""
@@ -99,7 +122,9 @@ class SubmittedStore:
 
     # ── Schreiben ────────────────────────────────────────────────────────────
 
-    def vermerken(self, dispatch_id: str, *, jetzt: float | None = None) -> None:
+    def vermerken(
+        self, dispatch_id: str, *, jetzt: float | None = None, zaehlt: bool = False
+    ) -> None:
         """Vor dem Absenden aufrufen, nicht danach.
 
         Die Reihenfolge ist der ganze Punkt: ein Eintrag ohne Auftrag kostet
@@ -108,6 +133,8 @@ class SubmittedStore:
         """
         with self._lock:
             self._eintraege[dispatch_id] = jetzt if jetzt is not None else time.time()
+            if zaehlt:
+                self._gezaehlt.add(dispatch_id)
             self._beschneiden()
             self._speichern()
 
@@ -118,6 +145,7 @@ class SubmittedStore:
         es erneut versuchen.
         """
         with self._lock:
+            self._gezaehlt.discard(dispatch_id)
             if self._eintraege.pop(dispatch_id, None) is not None:
                 self._speichern()
 
@@ -128,6 +156,7 @@ class SubmittedStore:
         for kennung, wann in list(self._eintraege.items()):
             if wann < grenze:
                 del self._eintraege[kennung]
+        self._gezaehlt &= self._eintraege.keys()
 
     def _laden(self) -> None:
         try:
@@ -156,6 +185,21 @@ class SubmittedStore:
             # Eine kaputte Datei ist kein Grund, den Handel anzuhalten — aber
             # auch keiner, sie stillschweigend zu ueberschreiben.
             log.warning("Ignoring a damaged %s: %s", self._path, exc)
+        self._gezaehlt_laden()
+
+    def _gezaehlt_laden(self) -> None:
+        # Fehlt die Datei (erste Version mit T1-494), beginnt der Zaehler bei
+        # null. Das ist hoechstens ein Tag mit grosszuegigerer Grenze.
+        try:
+            daten = json.loads(self._zaehl_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as exc:
+            log.warning("Ignoring a damaged %s: %s", self._zaehl_path, exc)
+            return
+        if isinstance(daten, list):
+            self._gezaehlt = {str(k) for k in daten} & self._eintraege.keys()
+            self._gezaehlt_gespeichert = set(self._gezaehlt)
 
     def _speichern(self) -> None:
         try:
@@ -164,10 +208,16 @@ class SubmittedStore:
             tmp = self._path.with_suffix(".tmp")
             tmp.write_text(json.dumps(self._eintraege), encoding="utf-8")
             tmp.replace(self._path)
-            try:
-                self._path.chmod(0o600)
-            except OSError:  # pragma: no cover - Windows kennt den Modus nicht
-                pass
+            if self._gezaehlt != self._gezaehlt_gespeichert:
+                zaehl_tmp = self._zaehl_path.with_suffix(".tmp")
+                zaehl_tmp.write_text(json.dumps(sorted(self._gezaehlt)), encoding="utf-8")
+                zaehl_tmp.replace(self._zaehl_path)
+                self._gezaehlt_gespeichert = set(self._gezaehlt)
+            for pfad in (self._path, self._zaehl_path):
+                try:
+                    pfad.chmod(0o600)
+                except OSError:  # pragma: no cover - Windows kennt den Modus nicht
+                    pass
             self._schreibbar = True
         except OSError as exc:
             if self._schreibbar:

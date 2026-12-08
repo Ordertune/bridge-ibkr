@@ -61,6 +61,7 @@ from .local_limits import (
     pruefe_orderwert,
     pruefe_tagesgrenze,
     tagesbeginn_utc,
+    zaehlt_zur_tagesgrenze,
 )
 from .fingerprint import compute_fingerprint
 from .ibkr_client import IbkrClient
@@ -606,7 +607,7 @@ def _handle_pending_orders(
             # Der Vermerk steht VOR dem Absenden. Ein Vermerk ohne Auftrag
             # kostet eine ausgelassene Order — die der Nutzer erneut freigeben
             # kann. Ein Auftrag ohne Vermerk kostet einen zweiten Echtauftrag.
-            submitted.vermerken(order.dispatch_id)
+            submitted.vermerken(order.dispatch_id, zaehlt=notbremse.zaehlt)
             for kind in kinder:
                 submitted.vermerken(kind["dispatchId"])
             trade = ibkr.place_order(contract, ib_order)
@@ -744,7 +745,7 @@ _CANCEL_UNRESOLVED: set[str] = set()
 STANDARD_GRENZEN = LocalLimits(
     max_order_value_pct=30.0,
     max_order_value_usd=None,
-    max_orders_per_day=100,
+    max_orders_per_day=200,
 )
 
 
@@ -767,18 +768,27 @@ def _pruefe_notbremse(
     intent: dict[str, Any],
     live_equity: float,
 ) -> Urteil:
-    """T1-471 — Tagesgrenze, dann Wert je Bein (Elternteil und Kinder)."""
-    kinder = _attached_exits(intent)
-    heute = submitted.anzahl_seit(tagesbeginn_utc())
-    urteil = pruefe_tagesgrenze(limits, heute, 1 + len(kinder))
-    if not urteil.erlaubt:
-        return urteil
+    """T1-471 — Tagesgrenze, dann Wert je Bein (Elternteil und Kinder).
 
+    T1-494: Die Klammer zaehlt einmal, ein Ausstieg aus gehaltener Position
+    gar nicht. Das Urteil sagt in `zaehlt`, ob der Vermerk mitzaehlt.
+    """
+    kinder = _attached_exits(intent)
     symbol = str(intent.get("symbol") or "")
-    preis_von = getattr(ibkr, "reference_price", None)
     menge_von = getattr(ibkr, "held_quantity", None)
-    tws_preis = preis_von(symbol) if callable(preis_von) else None
     gehalten = menge_von(symbol) if callable(menge_von) else None
+
+    # Die Tagesgrenze vor der Kursabfrage: die kann bei TWS warten, und eine
+    # volle Grenze braucht keinen Kurs.
+    zaehlt = zaehlt_zur_tagesgrenze(intent, kinder, gehalten)
+    if zaehlt:
+        heute = submitted.gezaehlt_seit(tagesbeginn_utc())
+        urteil = pruefe_tagesgrenze(limits, heute, 1)
+        if not urteil.erlaubt:
+            return urteil
+
+    preis_von = getattr(ibkr, "reference_price", None)
+    tws_preis = preis_von(symbol) if callable(preis_von) else None
 
     if live_equity <= 0:
         log.warning(
@@ -808,7 +818,7 @@ def _pruefe_notbremse(
         )
         if not urteil.erlaubt:
             return urteil
-    return Urteil(True)
+    return Urteil(True, zaehlt=zaehlt)
 
 
 def _attached_exits(intent: dict[str, Any]) -> list[dict[str, Any]]:

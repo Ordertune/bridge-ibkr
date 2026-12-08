@@ -136,10 +136,12 @@ class BridgeConfig(BaseSettings):
         return roh
 
     max_orders_per_day: int = Field(
-        default=100,
+        default=200,
         ge=1,
         le=10000,
-        description="Emergency brake: most orders this Bridge sends to TWS per UTC day, attached exits included.",
+        # T1-494: je Absendung gezaehlt, eine Klammer einmal; Ausstiege aus
+        # gehaltener Position zaehlen nicht und werden nie gestoppt.
+        description="Emergency brake: most orders this Bridge sends to TWS per UTC day. A bracket counts once; exits that only reduce a held position do not count.",
     )
     update_check_enabled: bool = Field(default=True)
 
