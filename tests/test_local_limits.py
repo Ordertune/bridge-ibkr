@@ -250,7 +250,7 @@ def test_grenzen_kommen_nur_aus_der_lokalen_konfiguration() -> None:
     assert list(signatur.parameters) == ["config"]
 
 
-# ── T1-494: Klammer zaehlt einmal, Ausstiege zaehlen nicht ─────────────────
+# ── T1-495: Klammer zaehlt einmal, Ausstiege zaehlen nicht ─────────────────
 #
 # 2026-12-08, Konto …4333: Release all mit 76 Einstiegen (19 Klammern) und
 # 32 Ausstiegsorders. Jedes Klammer-Bein zaehlte einzeln, nach 100 Vermerken

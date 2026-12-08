@@ -770,7 +770,7 @@ def _pruefe_notbremse(
 ) -> Urteil:
     """T1-471 — Tagesgrenze, dann Wert je Bein (Elternteil und Kinder).
 
-    T1-494: Die Klammer zaehlt einmal, ein Ausstieg aus gehaltener Position
+    T1-495: Die Klammer zaehlt einmal, ein Ausstieg aus gehaltener Position
     gar nicht. Das Urteil sagt in `zaehlt`, ob der Vermerk mitzaehlt.
     """
     kinder = _attached_exits(intent)
