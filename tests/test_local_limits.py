@@ -9,8 +9,12 @@ AK2: Der Server kann die Grenzen nicht aendern: kein Feld aus Order-Intent
 from __future__ import annotations
 
 import inspect
+import stat
+import sys
 from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from ordertune_bridge_ibkr import local_limits as ll
 from ordertune_bridge_ibkr import main as m
@@ -338,6 +342,14 @@ def test_zaehler_ueberlebt_den_neustart_und_vergessen_nimmt_zurueck(tmp_path) ->
     neu = SubmittedStore(tmp_path)
     assert neu.gezaehlt_seit(ll.tagesbeginn_utc()) == 1
     assert neu.anzahl_seit(ll.tagesbeginn_utc()) == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows kennt den Modus nicht")
+def test_zaehldatei_ist_nur_fuer_den_besitzer_lesbar(tmp_path) -> None:
+    store = SubmittedStore(tmp_path)
+    store.vermerken("a", zaehlt=True)
+    zaehl = tmp_path / "brake-day-count.json"
+    assert stat.S_IMODE(zaehl.stat().st_mode) == 0o600
 
 
 def test_standardgrenze_ist_200() -> None:

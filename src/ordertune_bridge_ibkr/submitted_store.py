@@ -208,10 +208,11 @@ class SubmittedStore:
             zaehl_tmp = self._zaehl_path.with_suffix(".tmp")
             zaehl_tmp.write_text(json.dumps(sorted(self._gezaehlt)), encoding="utf-8")
             zaehl_tmp.replace(self._zaehl_path)
-            try:
-                self._path.chmod(0o600)
-            except OSError:  # pragma: no cover - Windows kennt den Modus nicht
-                pass
+            for pfad in (self._path, self._zaehl_path):
+                try:
+                    pfad.chmod(0o600)
+                except OSError:  # pragma: no cover - Windows kennt den Modus nicht
+                    pass
             self._schreibbar = True
         except OSError as exc:
             if self._schreibbar:
