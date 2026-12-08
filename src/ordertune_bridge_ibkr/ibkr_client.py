@@ -452,10 +452,14 @@ class IbkrClient:
         if self._write_access.state == WRITABLE:
             return False
         jetzt = time.monotonic() if now is None else now
+        # Als Frist-Zeitpunkt verglichen, nicht als Differenz: bei grossen
+        # monotonic-Werten (Windows zaehlt ab Systemstart) ergibt
+        # `(t0 + 300) - t0` mitunter 299.99999999994, und die faellige
+        # Messung fiel um eine Rundung aus (Windows-CI, 08.12.2026).
         if (
             self._write_access_checked_at is not None
-            and jetzt - self._write_access_checked_at
-            < WRITE_ACCESS_RECHECK_INTERVAL_S
+            and jetzt
+            < self._write_access_checked_at + WRITE_ACCESS_RECHECK_INTERVAL_S
         ):
             return False
         vorher = self._write_access.state

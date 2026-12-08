@@ -163,3 +163,18 @@ def test_eine_bestaetigung_faellt_nicht_auf_eine_vermutung_zurueck() -> None:
     assert t0 is not None
     client.recheck_write_access_if_due(now=t0 + WRITE_ACCESS_RECHECK_INTERVAL_S)
     assert client.write_access().state == wa.CONFIRMED
+
+
+def test_frist_haelt_auch_bei_grossem_monotonic_wert() -> None:
+    """Windows zaehlt `time.monotonic()` ab Systemstart. Bei solchen Werten
+    ergab `(t0 + Frist) - t0` mitunter knapp weniger als die Frist, und die
+    faellige Messung fiel aus."""
+    client = _client(answers=False)
+    client._confirm_write_access()
+    # Ein Wert, bei dem die Differenz-Rechnung abrundet (599.9999999999964).
+    t0 = 32302.284068686935
+    assert (t0 + WRITE_ACCESS_RECHECK_INTERVAL_S) - t0 < WRITE_ACCESS_RECHECK_INTERVAL_S
+    client._write_access_checked_at = t0
+    client._ib.answers = True
+    due = t0 + WRITE_ACCESS_RECHECK_INTERVAL_S
+    assert client.recheck_write_access_if_due(now=due) is True
