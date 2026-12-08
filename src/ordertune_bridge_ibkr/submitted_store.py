@@ -80,6 +80,8 @@ class SubmittedStore:
         self._lock = threading.Lock()
         self._eintraege: dict[str, float] = {}
         self._gezaehlt: set[str] = set()
+        # Stand der Zaehldatei auf der Platte: neu geschrieben wird nur bei Aenderung.
+        self._gezaehlt_gespeichert: set[str] = set()
         self._schreibbar = True
         self._laden()
 
@@ -197,6 +199,7 @@ class SubmittedStore:
             return
         if isinstance(daten, list):
             self._gezaehlt = {str(k) for k in daten} & self._eintraege.keys()
+            self._gezaehlt_gespeichert = set(self._gezaehlt)
 
     def _speichern(self) -> None:
         try:
@@ -205,9 +208,11 @@ class SubmittedStore:
             tmp = self._path.with_suffix(".tmp")
             tmp.write_text(json.dumps(self._eintraege), encoding="utf-8")
             tmp.replace(self._path)
-            zaehl_tmp = self._zaehl_path.with_suffix(".tmp")
-            zaehl_tmp.write_text(json.dumps(sorted(self._gezaehlt)), encoding="utf-8")
-            zaehl_tmp.replace(self._zaehl_path)
+            if self._gezaehlt != self._gezaehlt_gespeichert:
+                zaehl_tmp = self._zaehl_path.with_suffix(".tmp")
+                zaehl_tmp.write_text(json.dumps(sorted(self._gezaehlt)), encoding="utf-8")
+                zaehl_tmp.replace(self._zaehl_path)
+                self._gezaehlt_gespeichert = set(self._gezaehlt)
             for pfad in (self._path, self._zaehl_path):
                 try:
                     pfad.chmod(0o600)

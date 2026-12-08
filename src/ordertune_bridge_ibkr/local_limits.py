@@ -112,6 +112,20 @@ def hoechster_preis(intent: dict[str, Any], tws_preis: float | None) -> float | 
     return max(bekannt) if bekannt else None
 
 
+def zaehlt_zur_tagesgrenze(
+    intent: dict[str, Any], kinder: list[dict[str, Any]], gehalten: float | None
+) -> bool:
+    """T1-494 — ob diese Absendung die Tagesgrenze belastet.
+
+    Eine Klammer zaehlt einmal (ueber ihren Elternteil), ein Ausstieg, der
+    nur eine gehaltene Position verkleinert, gar nicht.
+    """
+    if kinder:
+        return True
+    menge = _zahl(intent.get("qty")) or 0.0
+    return not verkleinert_nur(str(intent.get("side") or ""), menge, gehalten)
+
+
 def verkleinert_nur(side: str, qty: float, gehalten: float | None) -> bool:
     """True, wenn die Order eine bestehende Position nur verkleinert."""
     if gehalten is None or qty <= 0:
