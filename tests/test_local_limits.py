@@ -115,7 +115,7 @@ def test_tagesgrenze_zaehlt_aus_der_datei_und_ueberlebt_den_neustart(tmp_path) -
     grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None, max_orders_per_day=3)
     store = SubmittedStore(tmp_path)
     for i in range(3):
-        store.vermerken(f"frueher-{i}")
+        store.vermerken(f"frueher-{i}", zaehlt=True)
     neu_gestartet = SubmittedStore(tmp_path)
     api, results = _api(_kauf(1))
     ibkr = _Ibkr()
@@ -138,7 +138,7 @@ def test_ohne_preis_wird_nur_gewarnt(tmp_path, caplog) -> None:
 def test_ohne_preis_gilt_die_tagesgrenze_weiter(tmp_path) -> None:
     grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None, max_orders_per_day=1)
     store = SubmittedStore(tmp_path)
-    store.vermerken("frueher-0")
+    store.vermerken("frueher-0", zaehlt=True)
     api, results = _api(_kauf(1))
     ibkr = _Ibkr(preis=None)
     m._handle_pending(api, ibkr, {}, store, grenzen)
@@ -244,3 +244,104 @@ def test_grenzen_kommen_nur_aus_der_lokalen_konfiguration() -> None:
     assert "requests" not in quelle
     signatur = inspect.signature(m.limits_aus_config)
     assert list(signatur.parameters) == ["config"]
+
+
+# ── T1-494: Klammer zaehlt einmal, Ausstiege zaehlen nicht ─────────────────
+#
+# 2026-12-08, Konto …4333: Release all mit 76 Einstiegen (19 Klammern) und
+# 32 Ausstiegsorders. Jedes Klammer-Bein zaehlte einzeln, nach 100 Vermerken
+# stoppte die Notbremse alle Ausstiege des Tages.
+
+
+def _klammer(qty: float = 10) -> dict[str, Any]:
+    kind = {
+        "executionId": "e-kind",
+        "signalId": "1",
+        "side": "sell",
+        "qty": qty,
+        "lmtPrice": None,
+    }
+    return _kauf(
+        qty,
+        orderType="day_limit",
+        lmtPrice=100.0,
+        attachedExits=[
+            {**kind, "dispatchId": "kind-stop", "orderType": "stop", "lmtPrice": 90.0},
+            {**kind, "dispatchId": "kind-moc", "orderType": "moc"},
+        ],
+    )
+
+
+def _voll(store: SubmittedStore, anzahl: int) -> None:
+    for i in range(anzahl):
+        store.vermerken(f"frueher-{i}", zaehlt=True)
+
+
+def test_klammer_zaehlt_einmal(tmp_path) -> None:
+    grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None, max_orders_per_day=2)
+    store = SubmittedStore(tmp_path)
+    _voll(store, 1)
+    api, results = _api(_klammer())
+    ibkr = _Ibkr()
+    m._handle_pending(api, ibkr, {}, store, grenzen)
+    assert len(ibkr.platziert) == 3, results
+    assert results == []
+    beginn = ll.tagesbeginn_utc()
+    assert store.gezaehlt_seit(beginn) == 2
+    assert store.anzahl_seit(beginn) == 4
+
+
+def test_ausstieg_aus_gehaltener_position_geht_bei_voller_tagesgrenze_hinaus(tmp_path) -> None:
+    grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None, max_orders_per_day=1)
+    store = SubmittedStore(tmp_path)
+    _voll(store, 1)
+    intent = {"symbol": "NBIS", "side": "sell", "qty": 3, "orderType": "moc"}
+    api, results = _api(intent)
+    ibkr = _Ibkr(gehalten=3.0)
+    m._handle_pending(api, ibkr, {}, store, grenzen)
+    assert len(ibkr.platziert) == 1
+    assert results == []
+    # Und er zaehlt nicht: der Zaehler steht weiter bei eins.
+    assert store.gezaehlt_seit(ll.tagesbeginn_utc()) == 1
+
+
+def test_verkauf_ueber_den_bestand_bleibt_an_der_tagesgrenze(tmp_path) -> None:
+    grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None, max_orders_per_day=1)
+    store = SubmittedStore(tmp_path)
+    _voll(store, 1)
+    intent = {"symbol": "NBIS", "side": "sell", "qty": 5, "orderType": "moc"}
+    api, results = _api(intent)
+    ibkr = _Ibkr(gehalten=3.0)
+    m._handle_pending(api, ibkr, {}, store, grenzen)
+    assert ibkr.platziert == []
+    assert "MAX_ORDERS_PER_DAY" in results[0]["error_message"]
+
+
+def test_unbekannter_bestand_zaehlt_als_neue_order(tmp_path) -> None:
+    grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None, max_orders_per_day=1)
+    store = SubmittedStore(tmp_path)
+    _voll(store, 1)
+    intent = {"symbol": "NBIS", "side": "sell", "qty": 1, "orderType": "moc"}
+    api, results = _api(intent)
+    ibkr = _Ibkr(gehalten=None)
+    m._handle_pending(api, ibkr, {}, store, grenzen)
+    assert ibkr.platziert == []
+    assert "MAX_ORDERS_PER_DAY" in results[0]["error_message"]
+
+
+def test_zaehler_ueberlebt_den_neustart_und_vergessen_nimmt_zurueck(tmp_path) -> None:
+    store = SubmittedStore(tmp_path)
+    store.vermerken("a", zaehlt=True)
+    store.vermerken("b")
+    store.vermerken("c", zaehlt=True)
+    store.vergessen("c")
+    neu = SubmittedStore(tmp_path)
+    assert neu.gezaehlt_seit(ll.tagesbeginn_utc()) == 1
+    assert neu.anzahl_seit(ll.tagesbeginn_utc()) == 2
+
+
+def test_standardgrenze_ist_200() -> None:
+    from ordertune_bridge_ibkr.config import BridgeConfig
+
+    assert BridgeConfig.model_fields["max_orders_per_day"].default == 200
+    assert m.STANDARD_GRENZEN.max_orders_per_day == 200

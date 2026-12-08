@@ -25,6 +25,11 @@ erscheinen laesst (Maximum), nie billiger.
 
 1. **Orders je Tag** (UTC), gezaehlt aus dem Absende-Vermerk
    (`SubmittedStore`). Der Zaehler ueberlebt deshalb einen Neustart.
+   T1-494: Gezaehlt wird je Absendung, eine Klammer (Einstieg mit Stop und
+   Schlussauktion) zaehlt also einmal. Ein Ausstieg, der eine gehaltene
+   Position nur verkleinert, zaehlt nicht und wird von der Tagesgrenze nie
+   gestoppt. Am 2026-12-08 hat die Grenze nach einem Release all alle 32
+   Ausstiege des Tages abgewiesen, weil die Einstiege vor ihnen kamen.
 2. **Wert je Order** = Menge × hoechster bekannter Preis, gegen
    `MAX_ORDER_VALUE_PCT` des Kontowerts aus TWS und, falls gesetzt,
    `MAX_ORDER_VALUE_USD`.
@@ -70,6 +75,9 @@ class LocalLimits:
 class Urteil:
     erlaubt: bool
     grund: str | None = None
+    # T1-494: ob die Absendung zur Tagesgrenze zaehlt. False fuer einen
+    # Ausstieg aus gehaltener Position.
+    zaehlt: bool = True
 
 
 def tagesbeginn_utc(jetzt: datetime | None = None) -> float:

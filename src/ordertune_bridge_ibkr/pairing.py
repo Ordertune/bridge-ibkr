@@ -219,10 +219,11 @@ UPDATE_CHECK_ENABLED={update_check}
 # Limits Ordertune's server cannot change. They sit far above any regular
 # order and only matter if the server itself were ever compromised. An order
 # above a limit is not sent; Ordertune shows it as rejected with the reason.
-# Orders that only reduce a position you hold are never stopped by the value
-# limit.
+# Orders that only reduce a position you hold are never stopped by either
+# limit. MAX_ORDERS_PER_DAY counts each order once per UTC day; an entry with
+# its attached stop and close order counts as one.
 MAX_ORDER_VALUE_PCT=30
-MAX_ORDERS_PER_DAY=100
+MAX_ORDERS_PER_DAY=200
 # Optional fixed limit per order in USD, e.g. MAX_ORDER_VALUE_USD=50000
 MAX_ORDER_VALUE_USD=
 """

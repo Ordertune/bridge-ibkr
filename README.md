@@ -104,7 +104,7 @@ UPDATE_CHECK_ENABLED=true
 
 # Notbremse (T1-471), nur hier einstellbar
 MAX_ORDER_VALUE_PCT=30
-MAX_ORDERS_PER_DAY=100
+MAX_ORDERS_PER_DAY=200
 MAX_ORDER_VALUE_USD=
 ```
 
@@ -198,7 +198,7 @@ Aufträgen, die nicht von der Bridge stammen? Jede Zeile ist als `OURS` oder
 
 ## Sicherheit
 
-- **Notbremse (T1-471).** Die Bridge prüft jede Order vor dem Absenden gegen Grenzen, die nur in `bridge.env` auf dieser Maschine stehen und die der Server nicht ändern kann: höchstens `MAX_ORDER_VALUE_PCT` Prozent des Kontowerts aus TWS je Order (Standard 30), optional `MAX_ORDER_VALUE_USD`, und höchstens `MAX_ORDERS_PER_DAY` Orders je UTC-Tag (Standard 100, gezählt aus dem Absende-Vermerk, überlebt den Neustart). Bewertet wird mit dem höchsten bekannten Preis (TWS, Limit, Referenz des Servers); ein Preis vom Server kann eine Order also nur teurer machen. Eine Order, die eine gehaltene Position nur verkleinert, ist von der Wertgrenze ausgenommen. Ohne jeden Preis entfällt die Wertgrenze für diese Order, die Bridge warnt im Log, die Tagesgrenze gilt weiter (T1-479). Eine gestoppte Order meldet die Bridge als `rejected`, der Grund beginnt mit `local_limit:`. Die Grenzen liegen weit über jeder regulären Order und sollen nur greifen, wenn der Server selbst übernommen wurde.
+- **Notbremse (T1-471).** Die Bridge prüft jede Order vor dem Absenden gegen Grenzen, die nur in `bridge.env` auf dieser Maschine stehen und die der Server nicht ändern kann: höchstens `MAX_ORDER_VALUE_PCT` Prozent des Kontowerts aus TWS je Order (Standard 30), optional `MAX_ORDER_VALUE_USD`, und höchstens `MAX_ORDERS_PER_DAY` Orders je UTC-Tag (Standard 200, gezählt aus dem Absende-Vermerk, überlebt den Neustart; eine Klammer aus Einstieg, Stop und Schlussauktion zählt einmal, T1-494). Bewertet wird mit dem höchsten bekannten Preis (TWS, Limit, Referenz des Servers); ein Preis vom Server kann eine Order also nur teurer machen. Eine Order, die eine gehaltene Position nur verkleinert, ist von beiden Grenzen ausgenommen und zählt nicht mit (T1-494): ein Ausstieg bleibt nie an der Notbremse hängen. Ohne jeden Preis entfällt die Wertgrenze für diese Order, die Bridge warnt im Log, die Tagesgrenze gilt weiter (T1-479). Eine gestoppte Order meldet die Bridge als `rejected`, der Grund beginnt mit `local_limit:`. Die Grenzen liegen weit über jeder regulären Order und sollen nur greifen, wenn der Server selbst übernommen wurde.
 - Der Access-Token wird nur lokal in `bridge.env` gespeichert. Er kann jederzeit über die Ordertune-Settings widerrufen werden.
 - Die Verbindung ist an die VPS-Instanz gebunden: an ihre Hardware (SHA-256-Fingerprint aus Hostname, CPU-ID, MAC-Adresse) und an die Source-IP, unter der sie sich registriert hat. Beides schreibt der Server beim ersten Handshake fest. Läuft die Bridge danach auf anderer Hardware oder aus einem anderen Netz, verweigert der Server die Verbindung, bis der Token rotiert wurde. Die Bridge sollte deshalb auf einem VPS mit fester Ausgangs-IP laufen.
 - VPS-Wechsel: alten Token in Ordertune widerrufen, neuen erzeugen, `bridge.env` austauschen, Bridge starten. Der alte Fingerprint wird beim Rotate gecleart, der neue Handshake registriert die neue Hardware.
