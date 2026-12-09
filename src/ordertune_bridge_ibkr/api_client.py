@@ -50,7 +50,8 @@ DEFAULT_TIMEOUT = 15.0
 MAX_RETRIES = 3
 RETRY_BACKOFF_S = (0.5, 1.5, 3.0)  # Exponential-ish
 
-# HTTP-Status-Codes die niemals retryable sind (4xx-Client-Fehler außer 429)
+# HTTP-Status-Codes die niemals retryable sind (4xx-Client-Fehler außer 429;
+# 429 hat seit T1-499 einen eigenen Weg, siehe RateLimited)
 _NON_RETRYABLE = {400, 401, 403, 404, 409, 410, 422}
 
 # Antwortkörper, den wir bei einem harten Fehler ins Log heben. Die Plattform
@@ -75,6 +76,46 @@ def _log_error_body(method: str, url: str, r: httpx.Response) -> None:
         )
 
 
+# T1-499 — wie lange ein 429 abgewartet wird, bevor wir aufgeben.
+#
+# Bis 0.38.1 galt ein 429 wie ein 5xx: drei Versuche in 0,5 s und 1,5 s
+# Abstand. Die Plattform zaehlt aber je Minute; nach zwei Sekunden ist das
+# Fenster genauso voll wie vorher. Am 2026-12-09 gingen so rund 20
+# Zustandsmeldungen eines Abgleichs verloren, jede nach drei sinnlosen
+# Versuchen. Jetzt gilt die Angabe der Plattform (`Retry-After`): kurze
+# Wartezeiten warten wir ab, laengere geben wir sofort an den Aufrufer
+# zurueck, der den Rest auf seinen naechsten Takt legt.
+RATE_LIMIT_MAX_WAIT_S = 5.0
+RATE_LIMIT_DEFAULT_RETRY_AFTER_S = 60.0
+
+
+class RateLimited(httpx.HTTPStatusError):
+    """T1-499 — die Plattform hat „langsamer" gesagt (HTTP 429).
+
+    Unterklasse von `HTTPStatusError`, damit jeder bestehende Aufrufer, der
+    Statusfehler faengt oder nach `response.status_code` fragt, unveraendert
+    weiterarbeitet. Wer mehr weiss, liest `retry_after`.
+    """
+
+    def __init__(self, response: httpx.Response, retry_after: float) -> None:
+        super().__init__(
+            f"Rate limited by Ordertune (retry after {retry_after:.0f}s)",
+            request=response.request,
+            response=response,
+        )
+        self.retry_after = retry_after
+
+
+def _retry_after_s(r: httpx.Response) -> float:
+    """`Retry-After` in Sekunden; ohne verwertbare Angabe eine Minute."""
+    raw = r.headers.get("retry-after")
+    try:
+        value = float(raw) if raw is not None else RATE_LIMIT_DEFAULT_RETRY_AFTER_S
+    except ValueError:
+        value = RATE_LIMIT_DEFAULT_RETRY_AFTER_S
+    return max(0.0, value)
+
+
 def _request_with_retry(
     method: str,
     client: httpx.Client,
@@ -90,7 +131,23 @@ def _request_with_retry(
                 _log_error_body(method, url, r)
                 r.raise_for_status()
                 return r
-            if r.status_code >= 500 or r.status_code == 429:
+            if r.status_code == 429:
+                warte = _retry_after_s(r)
+                if warte <= RATE_LIMIT_MAX_WAIT_S and attempt < MAX_RETRIES - 1:
+                    log.info(
+                        "http %s %s -> 429, waiting %.1fs as Ordertune asked",
+                        method, url, warte,
+                    )
+                    time.sleep(warte)
+                    continue
+                # Kein Fehler der Bridge und keiner der Plattform: ein Hinweis,
+                # langsamer zu werden. Deshalb Warnung, nicht ERROR.
+                log.warning(
+                    "http %s %s -> 429, Ordertune asks to slow down for %.0fs",
+                    method, url, warte,
+                )
+                raise RateLimited(r, warte)
+            if r.status_code >= 500:
                 log.warning(
                     "http %s %s -> %d (attempt %d/%d, retrying)",
                     method, url, r.status_code, attempt + 1, MAX_RETRIES,
