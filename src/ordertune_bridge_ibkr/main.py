@@ -49,7 +49,7 @@ from typing import Any, Callable, Iterable
 from zoneinfo import ZoneInfo
 
 from . import __version__, console, failures, order_vocabulary, port_probe
-from .api_client import OrdertuneApiClient, snapshot_body
+from .api_client import OrdertuneApiClient, RateLimited, snapshot_body
 from . import order_details, paths, trade_reports
 from .capabilities import IBKR_CAPABILITIES
 from .config import load_config
@@ -334,6 +334,52 @@ def should_report(dispatch_id: str, mapped: str) -> bool:
                 return False
         _LAST_REPORTED[dispatch_id] = mapped
         return True
+
+def _vorher_gemeldet(dispatch_id: str) -> str | None:
+    """T1-499 — was vor `should_report` als gemeldet galt."""
+    with _REPORTED_LOCK:
+        return _LAST_REPORTED.get(dispatch_id)
+
+
+def _meldung_zuruecknehmen(
+    dispatch_id: str, gemeldet: str, vorher: str | None
+) -> None:
+    """T1-499 — eine Meldung, die die Plattform nicht erreicht hat.
+
+    `should_report` merkt sich den Zustand, BEVOR er gesendet wird. Scheitert
+    das Senden, galt er trotzdem als gemeldet, und derselbe Zustand kam nie
+    wieder durch: am 2026-12-09 blieben so rund 20 Zustandsmeldungen eines
+    Abgleichs nach einem 429 dauerhaft aus. Hier wird der Stand von davor
+    wiederhergestellt, damit der naechste Takt die Meldung nachholt.
+
+    Nur wenn in der Zwischenzeit niemand etwas anderes gemeldet hat: ein
+    Ereignis, das parallel durchkam, ist die neuere Aussage und bleibt stehen.
+    """
+    with _REPORTED_LOCK:
+        if _LAST_REPORTED.get(dispatch_id) != gemeldet:
+            return
+        if vorher is None:
+            _LAST_REPORTED.pop(dispatch_id, None)
+        else:
+            _LAST_REPORTED[dispatch_id] = vorher
+
+
+# T1-499 — hoechstens so viele Zustandsmeldungen je Abgleichsrunde.
+#
+# Der Abgleich laeuft im Minutentakt. Was ueber die Grenze hinausgeht, ist
+# nicht verloren: es gilt nicht als gemeldet und kommt in der naechsten Runde
+# dran. So bleibt ein Abgleich nach einem grossen Release all weit unter der
+# Ratenbegrenzung der Plattform, und Poll und Herzschlag behalten ihren Platz.
+MAX_ABGLEICH_MELDUNGEN_JE_RUNDE = 30
+
+# T1-499 — Zustaende, die nichts Neues sagen, wenn die Plattform sie schon
+# fuehrt. Nach jedem Start ist `_LAST_REPORTED` leer, und bis 0.38.1 meldete
+# der erste Abgleich deshalb jeden offenen Auftrag als `working` zurueck, den
+# die Plattform laengst als `working` kannte. Nur die nicht-endgueltigen
+# Zustaende ohne Zahlen: ein Endzustand oder eine Teilausfuehrung traegt
+# Angaben, die die Plattform vielleicht noch nicht hat.
+_OHNE_NEUIGKEIT_WENN_BEKANNT = frozenset({"submitting", "working"})
+
 
 # Was diese Bridge gegenüber IBKR kann. Die Feldnamen sind der Vertrag mit der
 # Plattform (capabilitiesSchema) — v0.1.0 schickte hier vier andere Schlüssel,
@@ -1642,9 +1688,33 @@ def _handle_order_reconcile(
         connected_account=verbundenes_konto,
     )
 
+    # T1-499: wie die Plattform jeden Auftrag gerade fuehrt. Eine Plattform
+    # vor T1-499 liefert das Feld nicht; dann wird wie bisher gemeldet.
+    plattform_zustand = {
+        row["dispatchId"]: row.get("status")
+        for row in rows
+        if row.get("dispatchId")
+    }
+
+    gesendet = 0
+    aufgeschoben = 0
     for action in actions:
+        if (
+            action.status in _OHNE_NEUIGKEIT_WENN_BEKANNT
+            and not action.fill_qty
+            and plattform_zustand.get(action.dispatch_id) == action.status
+        ):
+            # Die Plattform kennt diesen Zustand. Gemerkt wird er trotzdem,
+            # damit ein spaeterer Wechsel als Neuigkeit erkannt wird.
+            should_report(action.dispatch_id, action.status)
+            continue
+        if gesendet >= MAX_ABGLEICH_MELDUNGEN_JE_RUNDE:
+            aufgeschoben += 1
+            continue
+        vorher = _vorher_gemeldet(action.dispatch_id)
         if not should_report(action.dispatch_id, action.status):
             continue
+        gesendet += 1
         try:
             # T1-104: die Zahlen einer nachgeholten Ausfuehrung reisen mit.
             # Ohne sie war `filled` fuer die Plattform wertlos — der Bestand
@@ -1697,12 +1767,33 @@ def _handle_order_reconcile(
                     action.status,
                     action.reason_code,
                 )
-        except Exception as exc:
+        except RateLimited as exc:
+            _meldung_zuruecknehmen(action.dispatch_id, action.status, vorher)
+            # Der Rest der Runde liefe in dieselbe Grenze. Er bleibt
+            # ungemeldet und kommt im naechsten Takt dran.
             log.warning(
-                "Could not report reconciled dispatch %s: %s",
+                "Ordertune asked the Bridge to slow down (retry after %.0fs). "
+                "The remaining status reports follow in the next reconcile "
+                "round.",
+                exc.retry_after,
+            )
+            return
+        except Exception as exc:
+            _meldung_zuruecknehmen(action.dispatch_id, action.status, vorher)
+            log.warning(
+                "Could not report reconciled dispatch %s: %s. It will be "
+                "reported again in the next reconcile round.",
                 action.dispatch_id,
                 exc,
             )
+
+    if aufgeschoben:
+        log.info(
+            "Reconcile sent %d status report(s); %d more follow in the next "
+            "round to stay within Ordertune's rate limit.",
+            gesendet,
+            aufgeschoben,
+        )
 
 
 def _by_dispatch_ref(trades: Iterable[Any]) -> dict[str, Any]:
@@ -2278,6 +2369,7 @@ def handle_deferred_cancels(
                 dispatch_id,
                 grund,
             )
+            vorher = _vorher_gemeldet(dispatch_id)
             if should_report(dispatch_id, "rejected"):
                 try:
                     api.result_order(
@@ -2288,6 +2380,7 @@ def handle_deferred_cancels(
                         broker_confirmed_end=True,
                     )
                 except Exception as exc:
+                    _meldung_zuruecknehmen(dispatch_id, "rejected", vorher)
                     log.warning(
                         "Could not report rejection for dispatch %s: %s",
                         dispatch_id,
@@ -2358,6 +2451,7 @@ def _report_status(
     # los — `cancelled` gilt dann bereits als gemeldet, und die Rangfolge laesst
     # keinen zweiten Endzustand desselben Rangs mehr durch.
     mapped = rejection_outranks_cancel(trade, mapped)
+    vorher = _vorher_gemeldet(dispatch_id)
     if not should_report(dispatch_id, mapped):
         return
 
@@ -2439,8 +2533,9 @@ def _report_status(
     except Exception as exc:
         log.error("result_order failed for %s: %s", dispatch_id, exc)
         # Die Merkung zuruecknehmen, damit der naechste Versuch durchkommt.
-        with _REPORTED_LOCK:
-            _LAST_REPORTED.pop(dispatch_id, None)
+        # T1-499: auf den Stand davor, nicht auf „nie gemeldet" — sonst fiele
+        # die Rangfolge fuer diesen Auftrag weg.
+        _meldung_zuruecknehmen(dispatch_id, mapped, vorher)
 
 
 def run_loop(
