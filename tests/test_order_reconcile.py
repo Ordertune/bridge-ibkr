@@ -187,8 +187,9 @@ def test_a_cancelled_order_is_reported_as_cancelled_with_its_reason() -> None:
     assert actions[0].status == "cancelled"
     assert actions[0].reason_code is None
     assert "202" in (actions[0].error_message or "")
-    # Kein belegtes Ende: `cancelled` allein oeffnet den Riegel nicht.
-    assert actions[0].broker_confirmed_end is None
+    # T1-522: IBKR fuehrt den Auftrag als abgeschlossen, das Ende ist belegt.
+    # Ueber den Nutzer wird weiterhin nichts behauptet (reason_code None).
+    assert actions[0].broker_confirmed_end is True
 
 
 def test_a_rejected_order_carries_the_brokers_words() -> None:
@@ -269,7 +270,8 @@ def test_without_a_log_the_reconcile_path_claims_nothing() -> None:
 
     assert actions[0].status == "cancelled"
     assert actions[0].reason_code is None
-    assert actions[0].broker_confirmed_end is None
+    # T1-522: kein Grund, aber ein belegtes Ende — die Liste ist die von IBKR.
+    assert actions[0].broker_confirmed_end is True
 
 
 def test_a_completed_order_that_still_looks_alive_is_not_interpreted() -> None:
