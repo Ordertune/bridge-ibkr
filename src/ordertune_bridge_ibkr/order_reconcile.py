@@ -509,11 +509,21 @@ def _from_completed(
         # KANN eine Ablehnung meist gar nicht sehen, und dann ist Schweigen die
         # richtige Antwort. `cancelled_by_user` war eine Aussage ueber den
         # Nutzer, die aus dem Nichts kam.
+        #
+        # T1-522 — das Ende selbst ist dagegen belegt. Dieser Gegenstand kommt
+        # aus `reqCompletedOrders`, also aus der Liste, die IBKR serverseitig
+        # fuehrt. Die erfundene Stornierung aus T1-88b entsteht nur am
+        # sitzungseigenen Gegenstand von ib_insync; der steht hier nur, wenn
+        # sein Protokoll eine Ablehnung belegt (`mit_eigenem_protokoll`), und
+        # dann ist es oben eine Ablehnung. Ohne diesen Vermerk sperrte die
+        # Plattform jeden in TWS stornierten Auftrag, den die Bridge erst beim
+        # Abgleich sah (Owner, 2026-12-15: 17 Exits ohne „Send again").
         return ReconcileAction(
             dispatch_id=d.dispatch_id,
             status="cancelled",
             reason_code=None,
             error_message=grund,
+            broker_confirmed_end=True,
         )
 
     return ReconcileAction(
