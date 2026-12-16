@@ -237,7 +237,7 @@ def is_ours(order_ref: object) -> bool:
 #: Ist sie kleiner, antwortet der Heartbeat-Handler mit 422, und dann faellt
 #: der GANZE Snapshot aus — Bestand, Konto, Lebenszeichen. Beim Ausrollen
 #: deshalb: Plattform zuerst, Bridge danach.
-MAX_OPEN_ORDERS_REPORTED = 250
+MAX_OPEN_ORDERS_REPORTED = 1000
 
 
 def _als_zahl(wert: object) -> float | None:
