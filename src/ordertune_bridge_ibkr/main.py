@@ -420,6 +420,7 @@ def _handle_pending(
     dispatch_id_map: dict[int, str],
     submitted: SubmittedStore,
     limits: LocalLimits | None = None,
+    zwischendurch: Callable[[], None] | None = None,
 ) -> None:
     """Poll pending dispatches und submit die konformen an IBKR.
 
@@ -427,7 +428,9 @@ def _handle_pending(
     Auftrag im Fokus seines Zielkontos; danach ist der Fokus immer geloest.
     """
     try:
-        _handle_pending_orders(api, ibkr, dispatch_id_map, submitted, limits)
+        _handle_pending_orders(
+            api, ibkr, dispatch_id_map, submitted, limits, zwischendurch
+        )
     finally:
         if _mehrkonten(ibkr) is not None:
             ibkr.fokus_setzen(None)
@@ -439,6 +442,7 @@ def _handle_pending_orders(
     dispatch_id_map: dict[int, str],
     submitted: SubmittedStore,
     limits: LocalLimits | None = None,
+    zwischendurch: Callable[[], None] | None = None,
 ) -> None:
     limits = limits or STANDARD_GRENZEN
     try:
@@ -454,9 +458,16 @@ def _handle_pending_orders(
     # ADV-12: bei mehreren Konten je Auftrag, im Fokus seines Zielkontos.
     live_equity = ibkr.get_live_equity() if konten is None else 0.0
 
-    for order in resp.pending:
+    for nummer, order in enumerate(resp.pending):
         if konten is not None:
             ibkr.fokus_setzen(None)
+        # T1-525 — zwischen zwei Orders, nie mitten in einer, und erst nach
+        # dem Fokus-Reset: der Herzschlag liest das ganze Login.
+        if zwischendurch is not None and nummer > 0:
+            try:
+                zwischendurch()
+            except Exception as exc:  # noqa: BLE001 - Stapel darf weiterlaufen
+                log.warning("Heartbeat during batch failed: %s", exc)
         # T1-88b F7 — der zweite von zwei Riegeln.
         #
         # Der erste sitzt serverseitig in der WHERE-Klausel des Abholpfads.
@@ -2538,6 +2549,61 @@ def _report_status(
         _meldung_zuruecknehmen(dispatch_id, mapped, vorher)
 
 
+class Herzschlag:
+    """T1-525 — der Herzschlag, der auch mitten in einem großen Stapel schlägt.
+
+    Befund Owner 2026-12-16: 385 Orders nach „Release all" gingen in einem
+    einzigen `_handle_pending`-Aufruf hinaus, rund 40 je Minute. Dieser Aufruf
+    läuft im selben Thread wie der Herzschlag (siehe `run_loop`), und so kam
+    von 12:39:23 bis 12:48:13 UTC kein einziger. Die Plattform zeigte die
+    Bridge als „Not reporting", das Order Management „cannot see your
+    portfolio" — während die Orders sichtbar eintrafen.
+
+    Der Stapel ruft deshalb zwischen zwei Orders `wenn_faellig()`. Ist seit dem
+    letzten Schlag ein Intervall vergangen, schlägt er hier, im selben Thread
+    und zwischen zwei abgeschlossenen Orders — nie mitten in einer.
+
+    `run_loop` ruft dasselbe Objekt. Hat der Stapel gerade geschlagen, wird
+    der Aufruf aus der Schleife übersprungen; sonst kämen zwei Schläge kurz
+    hintereinander.
+    """
+
+    def __init__(
+        self,
+        beat: Callable[[], None],
+        *,
+        interval_s: float = HEARTBEAT_INTERVAL_S,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._beat = beat
+        self._interval_s = interval_s
+        self._monotonic = monotonic
+        self._letzter: float | None = None
+
+    def __call__(self) -> None:
+        if (
+            self._letzter is not None
+            and self._monotonic() - self._letzter < self._interval_s / 2
+        ):
+            return
+        self._schlagen()
+
+    def wenn_faellig(self) -> None:
+        if (
+            self._letzter is not None
+            and self._monotonic() - self._letzter < self._interval_s
+        ):
+            return
+        log.info("Large batch in progress — sending the heartbeat in between.")
+        self._schlagen()
+
+    def _schlagen(self) -> None:
+        # Der Zeitpunkt VOR dem Schlag: ein langsamer Schlag soll den
+        # nächsten nicht weiter hinausschieben als in `run_loop`.
+        self._letzter = self._monotonic()
+        self._beat()
+
+
 def run_loop(
     ibkr: Any,
     heartbeat: Callable[[], None],
@@ -3870,8 +3936,17 @@ def _main() -> int:
                 write_access=ibkr.write_access(),
             )
 
+        herzschlag = Herzschlag(_beat)
+
         def _poll() -> None:
-            _handle_pending(api, ibkr, dispatch_id_map, submitted, grenzen)
+            _handle_pending(
+                api,
+                ibkr,
+                dispatch_id_map,
+                submitted,
+                grenzen,
+                zwischendurch=herzschlag.wenn_faellig,
+            )
             report_poll(cockpit)
 
         def _on_reconnected() -> None:
@@ -3898,7 +3973,7 @@ def _main() -> int:
         # doppelt.
         run_supervised(
             ibkr,
-            heartbeat=_beat,
+            heartbeat=herzschlag,
             pending=_poll,
             stop=stop,
             on_tick=lambda: handle_deferred_cancels(api),
