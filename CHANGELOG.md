@@ -1,0 +1,75 @@
+# Änderungsprotokoll der IBKR-Bridge
+
+Die Bridge dient zwei Plattformen mit eigener Server-Seite:
+
+- **interactive.ordertune.com** (Privatkunden, Spec-Reihe T1-X, Repo `Ordertune/interactive.ordertune.com`)
+- **interactive.orderdynamics.io**, bis 12/2026 advisory.orderdynamics.io (Beraterfirmen, Spec-Reihe ADV-X,
+  Repo `Ordertune/advisory.orderdynamics.io`)
+
+Beide Projekte entwickeln an der Bridge. Dieses Protokoll ist der Ort, an dem jede Seite erfährt, was die andere
+geändert hat und ob sie selbst etwas nachziehen muss.
+
+## Regeln
+
+- Jeder PR, der das Verhalten der Bridge ändert, trägt hier einen Eintrag unter **Unveröffentlicht**. Ein Release
+  macht daraus einen Abschnitt mit Version und Datum.
+- Jeder Eintrag nennt die Spec-Nummer (T1-X oder ADV-X) und hat die Zeile **Server-Seite** mit drei Angaben:
+  - *interactive:* nichts nötig / nötig (was, PR) / erledigt (PR)
+  - *orderdynamics:* nichts nötig / nötig (was, PR) / erledigt (PR)
+  - *Mindestversion:* ob eine Plattform ab jetzt eine höhere Bridge-Version voraussetzt
+- Steht bei einer Plattform „nötig“, legt der PR-Autor dort einen Hinweis an (Spec oder Issue) und verlinkt ihn hier.
+  Ist es nachgezogen, wird „nötig“ zu „erledigt“ mit PR-Verweis.
+- Vor jeder Arbeit an der Bridge oder an der Bridge-API einer Plattform dieses Protokoll lesen.
+- Auch inhaltliche Neuerungen, die für die andere Plattform nützlich sein können, gehören hierher
+  (Zeile **Auch interessant für**), selbst wenn technisch nichts nachzuziehen ist.
+
+Stand der Plattformen (17.12.2026): interactive ist auf 0.38.4 nachgezogen. orderdynamics ist eine Kopie von
+interactive vom 01.12.2026 und noch nicht auf 0.38.1 bis 0.38.4 nachgezogen (ADV-23).
+
+## Unveröffentlicht
+
+- Dieses Protokoll und die PR-Vorlage (ADV-23). Kein Verhaltenswechsel.
+  - Server-Seite: interactive nichts nötig · orderdynamics nichts nötig · Mindestversion unverändert
+
+## 0.38.4 (16.12.2026)
+
+- Herzschlag auch mitten in großen Stapeln; Bericht bis 1000 offene Orders statt 250 (T1-525).
+  - Server-Seite: interactive erledigt (Schranke im Herzschlag auf 1000) · orderdynamics **nötig**: Schranke
+    `openOrders` in `snapshot-validation.ts` steht noch auf 250, ein Bericht mit mehr offenen Orders würde
+    abgewiesen (ADV-23) · Mindestversion unverändert
+
+## 0.38.3 (15.12.2026)
+
+- Storno aus `reqCompletedOrders` gilt als belegtes Ende (`broker_confirmed_end`), erneutes Senden wird nicht mehr
+  gesperrt (T1-522).
+  - Server-Seite: interactive erledigt · orderdynamics prüfen (ADV-23) · Mindestversion unverändert
+
+## 0.38.2 (09.12.2026)
+
+- Statusmeldungen gehen bei Ratenbegrenzung nicht verloren: Nachholen, `Retry-After` bei 429, höchstens 30
+  Meldungen je Abgleichsrunde (T1-499).
+  - Server-Seite: interactive erledigt (eigener Ratentopf für Statusmeldungen) · orderdynamics **nötig** (ADV-23) ·
+    Mindestversion unverändert
+- Frist der Zugriffsmessung als Zeitpunkt verglichen (T1-405). Server-Seite: nichts nötig.
+
+## 0.38.1 (08.12.2026)
+
+- Notbremse zählt eine Klammer einmal und Ausstiege nie; Zähler überlebt den Neustart; Standard 200 Orders je Tag
+  (T1-494, T1-495).
+  - Server-Seite: interactive erledigt (Anzeige der Notbremse-Stopps) · orderdynamics prüfen (ADV-23) ·
+    Mindestversion unverändert
+
+## 0.38.0 (04.12.2026)
+
+- Ein Bridge-Login handelt mehrere Konten: `tradingAccountIds[]` in der Herzschlag-Antwort, `accountSnapshots[]`
+  je Konto, `order.account` = Zielkonto, fremde Konten `account_mismatch` (ADV-12).
+  - Server-Seite: interactive nichts nötig (ohne `tradingAccountIds` bleibt alles wie bisher) · orderdynamics
+    erledigt (ADV-12 Schnitt 2) · Mindestversion: orderdynamics braucht 0.38.0 für mehr als ein Konto je Login
+  - Auch interessant für: interactive, falls Privatkunden mit mehreren Konten in einem Login handeln sollen
+- Mengenprüfung vergleicht Dezimalwerte, wenn der Server `serverRawQty` schickt (T1-481).
+  - Server-Seite: interactive erledigt · orderdynamics **nötig**, sendet `serverRawQty` noch nicht (ADV-23) ·
+    Mindestversion unverändert
+
+## Ältere Fassungen
+
+Bis 0.37.2 steht der Verlauf in den Commit-Nachrichten und in den Specs von interactive (`features/T1-*.md`).
