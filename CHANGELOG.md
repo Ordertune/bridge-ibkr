@@ -24,7 +24,8 @@ geändert hat und ob sie selbst etwas nachziehen muss.
   (Zeile **Auch interessant für**), selbst wenn technisch nichts nachzuziehen ist.
 
 Stand der Plattformen (17.12.2026): interactive ist auf 0.38.4 nachgezogen. orderdynamics ist eine Kopie von
-interactive vom 01.12.2026 und noch nicht auf 0.38.1 bis 0.38.4 nachgezogen (ADV-23).
+interactive vom 01.12.2026; ADV-23 Schnitt 1 (advisory PR 43) zieht T1-499, T1-520 und T1-527 nach, der Rest von
+0.38.1 bis 0.38.4 folgt.
 
 ## Unveröffentlicht
 
@@ -35,17 +36,16 @@ interactive vom 01.12.2026 und noch nicht auf 0.38.1 bis 0.38.4 nachgezogen (ADV
   einen übernommenen Server kaum. Die Wertgrenze je Order (`MAX_ORDER_VALUE_PCT`, `MAX_ORDER_VALUE_USD`) bleibt.
   Ein `MAX_ORDERS_PER_DAY` in einer alten `bridge.env` wird ignoriert; der Zähler bleibt nur als Auskunft.
   - Server-Seite: interactive nichts nötig (Gegenstück T1-527: Herzschlag kürzt zu lange Auftragsberichte statt
-    abzulehnen, eigener Ratentopf; PR 750) · orderdynamics nichts nötig für die Notbremse, Herzschlag-Teil folgt in
-    ADV-23 · Mindestversion unverändert
+    abzulehnen, eigener Ratentopf; PR 750) · orderdynamics nichts nötig für die Notbremse, Herzschlag-Teil in
+    ADV-23 Schnitt 1 (advisory PR 43) · Mindestversion unverändert
   - Auch interessant für: beide Plattformen gleich, die Bridge ist dieselbe.
 - Dieses Protokoll und die PR-Vorlage (ADV-23). Kein Verhaltenswechsel.
 
 ## 0.38.4 (16.12.2026)
 
 - Herzschlag auch mitten in großen Stapeln; Bericht bis 1000 offene Orders statt 250 (T1-525).
-  - Server-Seite: interactive erledigt (Schranke im Herzschlag auf 1000) · orderdynamics **nötig**: Schranke
-    `openOrders` in `snapshot-validation.ts` steht noch auf 250, ein Bericht mit mehr offenen Orders würde
-    abgewiesen (ADV-23) · Mindestversion unverändert
+  - Server-Seite: interactive erledigt (Schranke im Herzschlag auf 1000) · orderdynamics erledigt mit advisory PR 43
+    (Schranke 5000, längere Berichte werden gekürzt; ADV-23 Schnitt 1) · Mindestversion unverändert
 
 ## 0.38.3 (15.12.2026)
 
@@ -57,7 +57,8 @@ interactive vom 01.12.2026 und noch nicht auf 0.38.1 bis 0.38.4 nachgezogen (ADV
 
 - Statusmeldungen gehen bei Ratenbegrenzung nicht verloren: Nachholen, `Retry-After` bei 429, höchstens 30
   Meldungen je Abgleichsrunde (T1-499).
-  - Server-Seite: interactive erledigt (eigener Ratentopf für Statusmeldungen) · orderdynamics **nötig** (ADV-23) ·
+  - Server-Seite: interactive erledigt (eigener Ratentopf für Statusmeldungen) · orderdynamics erledigt mit advisory PR 43,
+    Topf wächst dort mit den Depots des Logins ·
     Mindestversion unverändert
 - Frist der Zugriffsmessung als Zeitpunkt verglichen (T1-405). Server-Seite: nichts nötig.
 
