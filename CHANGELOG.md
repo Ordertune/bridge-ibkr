@@ -28,8 +28,17 @@ interactive vom 01.12.2026 und noch nicht auf 0.38.1 bis 0.38.4 nachgezogen (ADV
 
 ## Unveröffentlicht
 
+## 0.39.0 (17.12.2026, Tag `v0.39.0` setzt J C)
+
+- **Tagesgrenze der Notbremse entfällt** (Entscheid J C 17.12.2026, T1-527/ADV-23). `MAX_ORDERS_PER_DAY` stoppte
+  bei vielen Signalen echte Orders (08.12. alle 32 Ausstiege, Spitzen von 385 Orders am Tag) und schützte gegen
+  einen übernommenen Server kaum. Die Wertgrenze je Order (`MAX_ORDER_VALUE_PCT`, `MAX_ORDER_VALUE_USD`) bleibt.
+  Ein `MAX_ORDERS_PER_DAY` in einer alten `bridge.env` wird ignoriert; der Zähler bleibt nur als Auskunft.
+  - Server-Seite: interactive nichts nötig (Gegenstück T1-527: Herzschlag kürzt zu lange Auftragsberichte statt
+    abzulehnen, eigener Ratentopf; PR 750) · orderdynamics nichts nötig für die Notbremse, Herzschlag-Teil folgt in
+    ADV-23 · Mindestversion unverändert
+  - Auch interessant für: beide Plattformen gleich, die Bridge ist dieselbe.
 - Dieses Protokoll und die PR-Vorlage (ADV-23). Kein Verhaltenswechsel.
-  - Server-Seite: interactive nichts nötig · orderdynamics nichts nötig · Mindestversion unverändert
 
 ## 0.38.4 (16.12.2026)
 

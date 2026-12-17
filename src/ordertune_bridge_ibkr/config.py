@@ -135,14 +135,9 @@ class BridgeConfig(BaseSettings):
             return None
         return roh
 
-    max_orders_per_day: int = Field(
-        default=200,
-        ge=1,
-        le=10000,
-        # T1-495: je Absendung gezaehlt, eine Klammer einmal; Ausstiege aus
-        # gehaltener Position zaehlen nicht und werden nie gestoppt.
-        description="Emergency brake: most orders this Bridge sends to TWS per UTC day. A bracket counts once; exits that only reduce a held position do not count.",
-    )
+    # Die Tagesgrenze MAX_ORDERS_PER_DAY ist entfallen (Entscheid J C
+    # 17.12.2026). Eine alte bridge.env, die sie noch traegt, startet weiter:
+    # unbekannte Schluessel werden ignoriert (extra="ignore").
     update_check_enabled: bool = Field(default=True)
 
 
