@@ -14,7 +14,7 @@
 
 Technisches Gegenstück zu [SETUP_WINDOWS_VPS.md](SETUP_WINDOWS_VPS.md) — für
 Support und Entwicklung. **Das Kundenhandbuch ist
-<https://docs.ordertune.com/brokers/>** (DOCS-12) und die einzige Anleitung, die
+<https://ordertune.com/help/brokers/>** (DOCS-12, seit 12/2026 Hilfe der Website) und die einzige Anleitung, die
 dem Kunden genannt wird; DOCS-9 heisst „Ein Installationsweg, eine Quelle", und
 diese Datei darf das nicht aufweichen.
 

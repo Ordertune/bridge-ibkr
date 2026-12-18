@@ -29,6 +29,12 @@ interactive vom 01.12.2026; ADV-23 Schnitt 1 (advisory PR 43) zieht T1-499, T1-5
 
 ## Unveröffentlicht
 
+- **Anleitungslinks auf ordertune.com/help** (J C 18.12.2026, T1-530). docs.ordertune.com wird abgeschaltet und leitet
+  per 301 auf die Hilfe der Website (www OTW-82). Linux-Installer, systemd-Unit (`Documentation=`) und Release-Text
+  nennen jetzt `https://ordertune.com/help/brokers/` direkt. Ältere Installationen behalten den alten Link; die
+  Weiterleitung fängt ihn auf. Kein Verhaltenswechsel.
+  - Server-Seite: interactive erledigt (Links der App, PR 757) · orderdynamics nichts nötig · Mindestversion unverändert
+
 ## 0.39.0 (17.12.2026, Tag `v0.39.0` setzt J C)
 
 - **Tagesgrenze der Notbremse entfällt** (Entscheid J C 17.12.2026, T1-527/ADV-23). `MAX_ORDERS_PER_DAY` stoppte

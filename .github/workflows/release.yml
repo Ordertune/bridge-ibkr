@@ -705,7 +705,7 @@ jobs:
             plain shell script, not a self-extracting archive.
 
             Prefer to do it by hand? Use the tarball and follow
-            <https://docs.ordertune.com/brokers/>.
+            <https://ordertune.com/help/brokers/>.
 
             Supported: Ubuntu 22.04 LTS, Ubuntu 24.04 LTS, Debian 12.
             Not signed — Linux has no counterpart to the Windows certificate.
