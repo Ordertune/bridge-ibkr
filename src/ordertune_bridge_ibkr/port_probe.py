@@ -56,7 +56,7 @@ GATEWAY_PORTS: tuple[tuple[int, str], ...] = (
 
 # Was der Nutzer angeboten bekommt. Gegenstueck auf der Plattform:
 # `tws-setup-shared.ts`. Seit T1-214 fuehrt die Plattform gar keine Portliste
-# mehr — die lebende Anleitung steht auf docs.ordertune.com (DOCS-9).
+# mehr — die lebende Anleitung steht auf ordertune.com/help (DOCS-9, früher docs.ordertune.com).
 KNOWN_PORTS: tuple[tuple[int, str], ...] = TWS_PORTS
 
 # Was abgeklopft wird. Die Reihenfolge ist die Aussage: was wir anbieten zuerst.

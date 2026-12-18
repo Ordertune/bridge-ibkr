@@ -428,7 +428,7 @@ def test_the_installer_does_not_walk_into_a_desktop() -> None:
     # Ein Hinweis, kein Beweis — also eine Frage und kein Abbruch.
     assert "Continue with the server installation anyway?" in skript
     # Und der Weg, der stattdessen gilt, wird benannt.
-    assert "docs.ordertune.com/brokers/install-and-run" in skript
+    assert "ordertune.com/help/brokers/install-and-run/" in skript
 
 
 def test_the_report_folder_survives_an_update() -> None:

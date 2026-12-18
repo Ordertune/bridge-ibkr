@@ -10,7 +10,7 @@
 
 [Unit]
 Description=Ordertune Bridge (IBKR)
-Documentation=https://docs.ordertune.com/brokers/
+Documentation=https://ordertune.com/help/brokers/
 
 # `network-online` und nicht `network`: die Bridge spricht beim Start sofort
 # mit der Plattform. `network.target` bedeutet nur, dass die Netzwerkverwaltung

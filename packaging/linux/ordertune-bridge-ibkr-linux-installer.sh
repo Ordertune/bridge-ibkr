@@ -160,7 +160,7 @@ if [ "$(systemctl get-default 2>/dev/null)" = "graphical.target" ]; then
   sagen "  net would be gone without saying so."
   sagen
   sagen "  The desktop way needs no root and no service at all:"
-  sagen "    https://docs.ordertune.com/brokers/install-and-run"
+  sagen "    https://ordertune.com/help/brokers/install-and-run/"
   sagen
   if [ -t 0 ]; then
     read -r -p "  Continue with the server installation anyway? [y/N] " desktop_antwort
@@ -410,7 +410,7 @@ if systemctl is-active --quiet "${DIENST}"; then
   sagen
   sagen "  It says in one line whether the Bridge can read what TWS writes."
   sagen
-  sagen "  Full guide: https://docs.ordertune.com/brokers/"
+  sagen "  Full guide: https://ordertune.com/help/brokers/"
   sagen
 
   # Einmal gleich hier, damit der Kunde den Ausgangszustand sieht und den
