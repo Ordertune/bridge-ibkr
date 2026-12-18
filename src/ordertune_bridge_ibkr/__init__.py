@@ -1,3 +1,3 @@
 """Ordertune Bridge — IBKR Windows-Native Client."""
 
-__version__ = "0.38.4"
+__version__ = "0.39.0"

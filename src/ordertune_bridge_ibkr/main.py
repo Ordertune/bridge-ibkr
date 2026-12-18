@@ -59,8 +59,6 @@ from .local_limits import (
     LocalLimits,
     Urteil,
     pruefe_orderwert,
-    pruefe_tagesgrenze,
-    tagesbeginn_utc,
     zaehlt_zur_tagesgrenze,
 )
 from .fingerprint import compute_fingerprint
@@ -802,7 +800,6 @@ _CANCEL_UNRESOLVED: set[str] = set()
 STANDARD_GRENZEN = LocalLimits(
     max_order_value_pct=30.0,
     max_order_value_usd=None,
-    max_orders_per_day=200,
 )
 
 
@@ -814,7 +811,6 @@ def limits_aus_config(config: Any) -> LocalLimits:
             if config.max_order_value_usd is not None
             else None
         ),
-        max_orders_per_day=int(config.max_orders_per_day),
     )
 
 
@@ -825,24 +821,19 @@ def _pruefe_notbremse(
     intent: dict[str, Any],
     live_equity: float,
 ) -> Urteil:
-    """T1-471 — Tagesgrenze, dann Wert je Bein (Elternteil und Kinder).
+    """T1-471 — Wert je Bein (Elternteil und Kinder).
 
-    T1-495: Die Klammer zaehlt einmal, ein Ausstieg aus gehaltener Position
-    gar nicht. Das Urteil sagt in `zaehlt`, ob der Vermerk mitzaehlt.
+    Die Tagesgrenze ist entfallen (Entscheid J C 17.12.2026): sie stoppte bei
+    vielen Signalen echte Orders und schuetzte gegen einen uebernommenen Server
+    kaum. Gezaehlt wird weiter (T1-495: Klammer einmal, Ausstieg aus gehaltener
+    Position nicht), nur als Auskunft, nie als Sperre.
     """
     kinder = _attached_exits(intent)
     symbol = str(intent.get("symbol") or "")
     menge_von = getattr(ibkr, "held_quantity", None)
     gehalten = menge_von(symbol) if callable(menge_von) else None
 
-    # Die Tagesgrenze vor der Kursabfrage: die kann bei TWS warten, und eine
-    # volle Grenze braucht keinen Kurs.
     zaehlt = zaehlt_zur_tagesgrenze(intent, kinder, gehalten)
-    if zaehlt:
-        heute = submitted.gezaehlt_seit(tagesbeginn_utc())
-        urteil = pruefe_tagesgrenze(limits, heute, 1)
-        if not urteil.erlaubt:
-            return urteil
 
     preis_von = getattr(ibkr, "reference_price", None)
     tws_preis = preis_von(symbol) if callable(preis_von) else None
@@ -850,8 +841,7 @@ def _pruefe_notbremse(
     if live_equity <= 0:
         log.warning(
             "Emergency brake: no account value from TWS, so the percentage "
-            "limit cannot be checked for %s. The daily limit and "
-            "MAX_ORDER_VALUE_USD still apply.",
+            "limit cannot be checked for %s. MAX_ORDER_VALUE_USD still applies.",
             symbol or "?",
         )
 
@@ -3796,14 +3786,13 @@ def _main() -> int:
     grenzen = limits_aus_config(config)
     log.info(
         "Emergency brake (set on this machine only): at most %g %% of the "
-        "account value per order%s, at most %d orders per UTC day.",
+        "account value per order%s. There is no daily order limit.",
         grenzen.max_order_value_pct,
         (
             f" and {grenzen.max_order_value_usd:,.0f} USD"
             if grenzen.max_order_value_usd is not None
             else ""
         ),
-        grenzen.max_orders_per_day,
     )
     # T1-207: wie weit das Archiv der TWS gelesen ist. Ueberlebt den
     # Neustart, weil der Neustart der Normalfall ist.

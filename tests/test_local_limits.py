@@ -20,7 +20,7 @@ from ordertune_bridge_ibkr import local_limits as ll
 from ordertune_bridge_ibkr import main as m
 from ordertune_bridge_ibkr.submitted_store import SubmittedStore
 
-GRENZEN = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None, max_orders_per_day=100)
+GRENZEN = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None)
 
 
 class _Ibkr:
@@ -107,7 +107,7 @@ def test_order_ueber_der_prozentgrenze_wird_abgewiesen(tmp_path) -> None:
 
 
 def test_feste_grenze_in_usd_gilt_auch_ohne_kontowert(tmp_path) -> None:
-    grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=10_000.0, max_orders_per_day=100)
+    grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=10_000.0)
     api, results = _api(_kauf(200))  # 20.000 USD
     ibkr = _Ibkr(equity=0.0)
     m._handle_pending(api, ibkr, {}, SubmittedStore(tmp_path), grenzen)
@@ -115,17 +115,17 @@ def test_feste_grenze_in_usd_gilt_auch_ohne_kontowert(tmp_path) -> None:
     assert "MAX_ORDER_VALUE_USD" in results[0]["error_message"]
 
 
-def test_tagesgrenze_zaehlt_aus_der_datei_und_ueberlebt_den_neustart(tmp_path) -> None:
-    grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None, max_orders_per_day=3)
+def test_keine_tagesgrenze_auch_nach_vielen_orders(tmp_path) -> None:
+    """Entscheid J C 17.12.2026: viele Signale an einem Tag stoppen nie den Handel."""
     store = SubmittedStore(tmp_path)
-    for i in range(3):
+    for i in range(1000):
         store.vermerken(f"frueher-{i}", zaehlt=True)
     neu_gestartet = SubmittedStore(tmp_path)
     api, results = _api(_kauf(1))
     ibkr = _Ibkr()
-    m._handle_pending(api, ibkr, {}, neu_gestartet, grenzen)
-    assert ibkr.platziert == []
-    assert "MAX_ORDERS_PER_DAY" in results[0]["error_message"]
+    m._handle_pending(api, ibkr, {}, neu_gestartet, GRENZEN)
+    assert len(ibkr.platziert) == 1
+    assert results == []
 
 
 def test_ohne_preis_wird_nur_gewarnt(tmp_path, caplog) -> None:
@@ -139,15 +139,14 @@ def test_ohne_preis_wird_nur_gewarnt(tmp_path, caplog) -> None:
     assert "no price for NBIS" in caplog.text
 
 
-def test_ohne_preis_gilt_die_tagesgrenze_weiter(tmp_path) -> None:
-    grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None, max_orders_per_day=1)
+def test_ohne_preis_und_nach_vielen_orders_geht_die_order_hinaus(tmp_path) -> None:
     store = SubmittedStore(tmp_path)
-    store.vermerken("frueher-0", zaehlt=True)
+    _voll(store, 500)
     api, results = _api(_kauf(1))
     ibkr = _Ibkr(preis=None)
-    m._handle_pending(api, ibkr, {}, store, grenzen)
-    assert ibkr.platziert == []
-    assert "MAX_ORDERS_PER_DAY" in results[0]["error_message"]
+    m._handle_pending(api, ibkr, {}, store, GRENZEN)
+    assert len(ibkr.platziert) == 1
+    assert results == []
 
 
 def test_ausstieg_aus_gehaltener_position_ist_nie_gesperrt(tmp_path) -> None:
@@ -282,12 +281,11 @@ def _voll(store: SubmittedStore, anzahl: int) -> None:
 
 
 def test_klammer_zaehlt_einmal(tmp_path) -> None:
-    grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None, max_orders_per_day=2)
     store = SubmittedStore(tmp_path)
     _voll(store, 1)
     api, results = _api(_klammer())
     ibkr = _Ibkr()
-    m._handle_pending(api, ibkr, {}, store, grenzen)
+    m._handle_pending(api, ibkr, {}, store, GRENZEN)
     assert len(ibkr.platziert) == 3, results
     assert results == []
     beginn = ll.tagesbeginn_utc()
@@ -295,42 +293,39 @@ def test_klammer_zaehlt_einmal(tmp_path) -> None:
     assert store.anzahl_seit(beginn) == 4
 
 
-def test_ausstieg_aus_gehaltener_position_geht_bei_voller_tagesgrenze_hinaus(tmp_path) -> None:
-    grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None, max_orders_per_day=1)
+def test_ausstieg_aus_gehaltener_position_zaehlt_nicht(tmp_path) -> None:
     store = SubmittedStore(tmp_path)
     _voll(store, 1)
     intent = {"symbol": "NBIS", "side": "sell", "qty": 3, "orderType": "moc"}
     api, results = _api(intent)
     ibkr = _Ibkr(gehalten=3.0)
-    m._handle_pending(api, ibkr, {}, store, grenzen)
+    m._handle_pending(api, ibkr, {}, store, GRENZEN)
     assert len(ibkr.platziert) == 1
     assert results == []
-    # Und er zaehlt nicht: der Zaehler steht weiter bei eins.
     assert store.gezaehlt_seit(ll.tagesbeginn_utc()) == 1
 
 
-def test_verkauf_ueber_den_bestand_bleibt_an_der_tagesgrenze(tmp_path) -> None:
-    grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None, max_orders_per_day=1)
+def test_verkauf_ueber_den_bestand_zaehlt_und_geht_hinaus(tmp_path) -> None:
     store = SubmittedStore(tmp_path)
-    _voll(store, 1)
+    _voll(store, 300)
     intent = {"symbol": "NBIS", "side": "sell", "qty": 5, "orderType": "moc"}
     api, results = _api(intent)
     ibkr = _Ibkr(gehalten=3.0)
-    m._handle_pending(api, ibkr, {}, store, grenzen)
-    assert ibkr.platziert == []
-    assert "MAX_ORDERS_PER_DAY" in results[0]["error_message"]
+    m._handle_pending(api, ibkr, {}, store, GRENZEN)
+    assert len(ibkr.platziert) == 1
+    assert results == []
+    assert store.gezaehlt_seit(ll.tagesbeginn_utc()) == 301
 
 
 def test_unbekannter_bestand_zaehlt_als_neue_order(tmp_path) -> None:
-    grenzen = ll.LocalLimits(max_order_value_pct=30.0, max_order_value_usd=None, max_orders_per_day=1)
     store = SubmittedStore(tmp_path)
     _voll(store, 1)
     intent = {"symbol": "NBIS", "side": "sell", "qty": 1, "orderType": "moc"}
-    api, results = _api(intent)
+    api, _ = _api(intent)
     ibkr = _Ibkr(gehalten=None)
-    m._handle_pending(api, ibkr, {}, store, grenzen)
-    assert ibkr.platziert == []
-    assert "MAX_ORDERS_PER_DAY" in results[0]["error_message"]
+    m._handle_pending(api, ibkr, {}, store, GRENZEN)
+    assert len(ibkr.platziert) == 1
+    assert store.gezaehlt_seit(ll.tagesbeginn_utc()) == 2
 
 
 def test_zaehler_ueberlebt_den_neustart_und_vergessen_nimmt_zurueck(tmp_path) -> None:
@@ -352,8 +347,18 @@ def test_zaehldatei_ist_nur_fuer_den_besitzer_lesbar(tmp_path) -> None:
     assert stat.S_IMODE(zaehl.stat().st_mode) == 0o600
 
 
-def test_standardgrenze_ist_200() -> None:
+def test_es_gibt_keine_tagesgrenze_mehr(tmp_path) -> None:
     from ordertune_bridge_ibkr.config import BridgeConfig
 
-    assert BridgeConfig.model_fields["max_orders_per_day"].default == 200
-    assert m.STANDARD_GRENZEN.max_orders_per_day == 200
+    assert "max_orders_per_day" not in BridgeConfig.model_fields
+    assert not hasattr(m.STANDARD_GRENZEN, "max_orders_per_day")
+    assert not hasattr(ll, "pruefe_tagesgrenze")
+    # Eine alte bridge.env mit dem Schluessel startet weiter.
+    env = tmp_path / "bridge.env"
+    env.write_text(
+        "ORDERTUNE_BRIDGE_TOKEN=" + "t" * 40 + "\n"
+        "ORDERTUNE_BRIDGE_CONNECTION_ID=conn-1\n"
+        "MAX_ORDERS_PER_DAY=200\n"
+    )
+    cfg = BridgeConfig(_env_file=str(env))  # type: ignore[call-arg]
+    assert cfg.max_order_value_pct == 30

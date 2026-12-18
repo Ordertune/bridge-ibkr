@@ -23,13 +23,12 @@ erscheinen laesst (Maximum), nie billiger.
 
 ## Was geprueft wird
 
-1. **Orders je Tag** (UTC), gezaehlt aus dem Absende-Vermerk
-   (`SubmittedStore`). Der Zaehler ueberlebt deshalb einen Neustart.
-   T1-495: Gezaehlt wird je Absendung, eine Klammer (Einstieg mit Stop und
-   Schlussauktion) zaehlt also einmal. Ein Ausstieg, der eine gehaltene
-   Position nur verkleinert, zaehlt nicht und wird von der Tagesgrenze nie
-   gestoppt. Am 2026-12-08 hat die Grenze nach einem Release all alle 32
-   Ausstiege des Tages abgewiesen, weil die Einstiege vor ihnen kamen.
+1. ~~Orders je Tag~~ — **entfallen** (Entscheid J C 17.12.2026). Die
+   Tagesgrenze stoppte bei vielen Signalen echte Orders (08.12.: alle 32
+   Ausstiege nach einem Release all; Spitzen von 385 Orders am Tag) und
+   schuetzte gegen einen uebernommenen Server kaum. Der Zaehler im
+   Absende-Vermerk bleibt als Auskunft (`zaehlt_zur_tagesgrenze`), sperrt aber
+   nichts mehr.
 2. **Wert je Order** = Menge × hoechster bekannter Preis, gegen
    `MAX_ORDER_VALUE_PCT` des Kontowerts aus TWS und, falls gesetzt,
    `MAX_ORDER_VALUE_USD`.
@@ -68,7 +67,6 @@ log = logging.getLogger(__name__)
 class LocalLimits:
     max_order_value_pct: float
     max_order_value_usd: float | None
-    max_orders_per_day: int
 
 
 @dataclass(frozen=True)
@@ -136,17 +134,6 @@ def verkleinert_nur(side: str, qty: float, gehalten: float | None) -> bool:
     if seite == "BUY":
         return gehalten < 0 and qty <= -gehalten
     return False
-
-
-def pruefe_tagesgrenze(limits: LocalLimits, heute_abgeschickt: int, neu: int) -> Urteil:
-    if heute_abgeschickt + neu > limits.max_orders_per_day:
-        return Urteil(
-            False,
-            f"{GRUND_PRAEFIX}: {heute_abgeschickt} orders already sent today (UTC); "
-            f"the limit set on this machine is {limits.max_orders_per_day} "
-            "(MAX_ORDERS_PER_DAY in bridge.env).",
-        )
-    return Urteil(True)
 
 
 def pruefe_orderwert(
